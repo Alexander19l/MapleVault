@@ -1,6 +1,6 @@
 export interface NLPResult {
   intent: string;
-  engine?: 'regex' | 'ollama';
+  engine?: 'regex' | 'anthropic_haiku' | 'gemini_flash' | 'domain_guard';
   language?: 'es' | 'en' | 'mixed';
   sanitized?: boolean;
   entities: {

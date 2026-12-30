@@ -1,6 +1,14 @@
 import axios from 'axios';
 import { Router } from 'express';
-import { getAISettings, resetAISettings, setAISettings } from '../chatbot/aiSettings';
+import {
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_URL,
+  getAISettings,
+  normalizeAIProvider,
+  resetAISettings,
+  setAISettings,
+  validateAIProviderUrl
+} from '../chatbot/aiSettings';
 import { buildUserSoulProfile, seedInitialMemory } from '../chatbot/memory';
 import { validateLocalServiceUrl } from '../security/validators';
 import {
@@ -20,7 +28,6 @@ import {
 import {
   buildSavedAppSettings,
   getAIConnectivityEndpoint,
-  hasOllamaModel,
   normalizeCloseBehavior
 } from './settingsRouteService';
 
@@ -102,11 +109,12 @@ export function createSettingsRouter({
 
   router.post('/settings/ai', async (req, res) => {
     try {
-      const validatedUrl = validateLocalServiceUrl(req.body?.url);
+      const provider = normalizeAIProvider(req.body?.provider);
+      const validatedUrl = validateAIProviderUrl(provider, req.body?.url);
       if (!validatedUrl.valid) {
         return res.status(400).json({ error: validatedUrl.reason });
       }
-      await aiSettingsService.setAISettings(req.body);
+      await aiSettingsService.setAISettings({ ...req.body, provider, url: validatedUrl.url });
       res.json({ success: true });
     } catch (error: unknown) {
       res.status(400).json({ error: getErrorMessage(error) });
@@ -134,27 +142,35 @@ export function createSettingsRouter({
 
   router.post('/settings/ai/test', async (req, res) => {
     try {
-      const { url, provider, model } = req.body;
-      const validatedUrl = validateLocalServiceUrl(url);
+      const provider = normalizeAIProvider(req.body?.provider);
+      const model = typeof req.body?.model === 'string' && req.body.model.trim()
+        ? req.body.model.trim()
+        : DEFAULT_AI_MODEL[provider];
+      const validatedUrl = validateAIProviderUrl(provider, req.body?.url ?? DEFAULT_AI_URL[provider]);
       if (!validatedUrl.valid) {
         return res.status(400).json({ success: false, message: validatedUrl.reason });
       }
 
-      const endpoint = getAIConnectivityEndpoint(validatedUrl.url, provider);
-
-      const result = await httpClient.get(endpoint, { timeout: 3000, maxRedirects: 0 });
-
-      if (provider === 'ollama' && model) {
-        const modelExists = hasOllamaModel(result.data, model);
-        if (!modelExists) {
-          return res.status(400).json({
-            success: false,
-            message: `Ollama está conectado, pero no se encontró el modelo "${model}".\nAbre tu terminal e instala el modelo ejecutando:\nollama run ${model}`
-          });
-        }
+      const apiKey = typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()
+        ? req.body.apiKey.trim()
+        : provider === 'anthropic_haiku'
+          ? (process.env.MAPLEVAULT_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || '').trim()
+          : (process.env.MAPLEVAULT_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          message: `Falta API key para ${provider}. Configúrala o define la variable de entorno correspondiente.`
+        });
       }
 
-      res.json({ success: true, message: 'Conexión establecida correctamente.' });
+      const endpoint = getAIConnectivityEndpoint(validatedUrl.url, provider, model);
+      const headers: Record<string, string> = provider === 'anthropic_haiku'
+        ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+        : { 'x-goog-api-key': apiKey };
+
+      await httpClient.get(endpoint, { timeout: 10000, maxRedirects: 0, headers });
+
+      res.json({ success: true, provider, model, message: 'Conexión establecida correctamente.' });
     } catch (error: unknown) {
       res.status(400).json({ success: false, message: `Error de conexión: ${getErrorMessage(error)}` });
     }

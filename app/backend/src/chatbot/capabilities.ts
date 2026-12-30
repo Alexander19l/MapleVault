@@ -128,7 +128,7 @@ export function getMapleAssistantCapabilities() {
       product: 'MapleVault',
       executionMode: 'local-first',
       defaultNlp: 'regex',
-      optionalNlp: 'Ollama compatible local endpoint',
+      optionalNlp: 'Claude Haiku / Gemini Flash (restringido a MapleVault)',
       personality: 'cercano, breve y preciso',
       dataPolicy: 'no inventa datos; usa SQLite local o fuentes externas reales'
     },
@@ -159,7 +159,7 @@ export function getMapleAssistantCapabilities() {
       'Mantener acciones de escritura detras del flujo de confirmacion con token.',
       'Medir latencia, errores e intenciones desconocidas desde el historial de acciones.',
       'Preferir consultas locales antes de usar red para conservar privacidad y resiliencia.',
-      'Usar Ollama solo para interpretar o redactar sobre datos ya verificados.'
+      'Usar Claude Haiku o Gemini Flash solo para mapear herramientas de MapleVault sobre datos verificados.'
     ],
     endpoints: {
       message: 'POST /chat/message',

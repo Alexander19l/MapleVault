@@ -3,7 +3,6 @@ import type { AppSettings, StoredTranslationSettings } from '../../src/settings/
 import {
   buildSavedAppSettings,
   getAIConnectivityEndpoint,
-  hasOllamaModel,
   normalizeCloseBehavior
 } from '../../src/routes/settingsRouteService';
 
@@ -93,19 +92,12 @@ describe('settingsRouteService', () => {
     expect(settings.theme).toBe('ember');
   });
 
-  it('resuelve endpoints de prueba segun proveedor', () => {
-    expect(getAIConnectivityEndpoint('http://localhost:11434', 'ollama')).toBe(
-      'http://localhost:11434/api/tags'
+  it('resuelve endpoints de prueba segun proveedor (Haiku / Gemini Flash)', () => {
+    expect(getAIConnectivityEndpoint('https://api.anthropic.com', 'anthropic_haiku')).toBe(
+      'https://api.anthropic.com/v1/models'
     );
-    expect(getAIConnectivityEndpoint('http://localhost:1234', 'openai-compatible')).toBe(
-      'http://localhost:1234/v1/models'
+    expect(getAIConnectivityEndpoint('https://generativelanguage.googleapis.com', 'gemini_flash', 'gemini-2.5-flash-lite')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite'
     );
-  });
-
-  it('detecta modelos exactos y variantes taggeadas de Ollama', () => {
-    expect(hasOllamaModel({ models: [{ name: 'llama3.2:latest' }] }, 'llama3.2')).toBe(true);
-    expect(hasOllamaModel({ models: [{ name: 'llama3.2' }] }, 'llama3.2')).toBe(true);
-    expect(hasOllamaModel({ models: [{ name: 'mistral:latest' }] }, 'llama3.2')).toBe(false);
-    expect(hasOllamaModel({}, 'llama3.2')).toBe(false);
   });
 });

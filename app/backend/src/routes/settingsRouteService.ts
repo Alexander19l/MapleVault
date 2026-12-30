@@ -48,15 +48,11 @@ export function buildSavedAppSettings(
   }) as AppSettings;
 }
 
-export function getAIConnectivityEndpoint(baseUrl: string, provider: unknown): string {
-  return provider === 'ollama'
-    ? `${baseUrl}/api/tags`
-    : `${baseUrl}/v1/models`;
-}
-
-export function hasOllamaModel(responseData: any, model: string): boolean {
-  const models = Array.isArray(responseData?.models) ? responseData.models : [];
-  return models.some((item: { name?: string }) =>
-    item.name === model || item.name?.startsWith(`${model}:`)
-  );
+export function getAIConnectivityEndpoint(baseUrl: string, provider: unknown, model?: unknown): string {
+  const base = baseUrl.replace(/\/+$/, '');
+  if (provider === 'anthropic_haiku') {
+    return `${base}/v1/models`;
+  }
+  const safeModel = typeof model === 'string' && model.trim() ? model.trim() : 'gemini-2.5-flash-lite';
+  return `${base}/v1beta/models/${safeModel}`;
 }

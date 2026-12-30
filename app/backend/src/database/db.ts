@@ -429,7 +429,7 @@ export async function initDb() {
     )
   `);
 
-  // Tabla: ai_settings (Configuraciones de LLMs locales como Ollama)
+  // Tabla: ai_settings (Configuraciones no sensibles de proveedores IA: Claude Haiku / Gemini Flash)
   await query.run(`
     CREATE TABLE IF NOT EXISTS ai_settings (
       key TEXT PRIMARY KEY,

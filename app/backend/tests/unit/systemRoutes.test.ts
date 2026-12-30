@@ -77,12 +77,12 @@ describe('System HTTP router', () => {
       }
     ]);
     getAssistantSettingsMock.mockResolvedValue({
-      provider: 'ollama',
-      model: 'llama3.2',
-      url: 'http://localhost:11434',
+      provider: 'gemini_flash',
+      model: 'gemini-2.5-flash-lite',
+      url: 'https://generativelanguage.googleapis.com',
       temperature: 0.1,
       contextLimit: 8192,
-      maxTokens: 1000,
+      maxTokens: 512,
       enabled: false
     });
   });
@@ -121,10 +121,10 @@ describe('System HTTP router', () => {
         userListCount: 7
       },
       assistant: {
-        provider: 'ollama',
-        model: 'llama3.2',
+        provider: 'gemini_flash',
+        model: 'gemini-2.5-flash-lite',
         enabled: false,
-        url: 'http://localhost:11434'
+        url: 'https://generativelanguage.googleapis.com'
       },
       backup: {
         count: 1,

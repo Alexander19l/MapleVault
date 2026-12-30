@@ -8,16 +8,11 @@ import { getAssistantMemory } from '../../src/chatbot/memory';
 import * as aiSettings from '../../src/chatbot/aiSettings';
 import * as nlpEngine from '../../src/chatbot/nlpEngine';
 
-describe('Batería de Pruebas: Llama 3.2 y Chatbot', () => {
+describe('Batería de Pruebas: Chatbot MapleVault', () => {
 
   beforeAll(async () => {
     // 1. Inicializar la BD con datos de prueba definidos en la semilla
     await seedTestData();
-    
-    // 2. Mockear la configuración de IA para forzar el uso de Ollama local simulado en las integraciones
-    // Nota: Para probar Llama real, tendríamos que levantar Ollama. En entorno de CI se mockea la red.
-    // Sin embargo, para probar el flujo NLP completo, mockearemos la respuesta de axios dentro de nlpEngine
-    // o mockearemos parseIntent si solo queremos probar el manejador local.
   });
 
   describe('1. Pruebas de Memoria Inicial y Registro (assistant_memory & logs)', () => {
@@ -33,7 +28,6 @@ describe('Batería de Pruebas: Llama 3.2 y Chatbot', () => {
     });
 
     it('debería registrar una ejecución en assistant_prompt_runs', async () => {
-      // Mockear NLP para no requerir Ollama
       vi.spyOn(nlpEngine, 'parseIntent').mockResolvedValueOnce({
         intent: 'GREETING',
         entities: {}

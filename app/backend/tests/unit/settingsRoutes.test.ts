@@ -7,9 +7,9 @@ import type { AISettings } from '../../src/chatbot/aiSettings';
 import type { AppSettings } from '../../src/settings/appSettings';
 
 const aiSettings: AISettings = {
-  provider: 'ollama',
-  model: 'llama3.2',
-  url: 'http://localhost:11434',
+  provider: 'gemini_flash',
+  model: 'gemini-2.5-flash-lite',
+  url: 'https://generativelanguage.googleapis.com',
   temperature: 0.1,
   contextLimit: 8192,
   maxTokens: 1000,
@@ -125,7 +125,7 @@ describe('Settings HTTP router', () => {
     });
     httpGetMock.mockResolvedValue({
       data: {
-        models: [{ name: 'llama3.2:latest' }]
+        data: [{ id: 'claude-haiku-4-5' }]
       }
     });
   });
@@ -179,64 +179,84 @@ describe('Settings HTTP router', () => {
     expect(saveSettingsMock).not.toHaveBeenCalled();
   });
 
-  it('mantiene el contrato de ajustes de IA y prueba de Ollama', async () => {
+  it('mantiene el contrato de ajustes de IA y prueba de Haiku / Gemini Flash', async () => {
     const ai = await requestJson('/settings/ai');
     expect(ai.response.status).toBe(200);
     expect(ai.json).toMatchObject({
-      provider: 'ollama',
-      model: 'llama3.2'
+      provider: 'gemini_flash',
+      model: 'gemini-2.5-flash-lite'
     });
+
+    const rejectedOllama = await requestJson('/settings/ai', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'ollama', url: 'http://localhost:11434' })
+    });
+    expect(rejectedOllama.response.status).toBe(400);
 
     const saved = await requestJson('/settings/ai', {
       method: 'POST',
       body: JSON.stringify({
-        url: 'http://localhost:11434',
+        provider: 'anthropic_haiku',
+        model: 'claude-haiku-4-5',
+        url: 'https://api.anthropic.com',
         enabled: true
       })
     });
     expect(saved.response.status).toBe(200);
     expect(setAISettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'anthropic_haiku',
       enabled: true
     }));
 
     const tested = await requestJson('/settings/ai/test', {
       method: 'POST',
       body: JSON.stringify({
-        url: 'http://localhost:11434',
-        provider: 'ollama',
-        model: 'llama3.2'
+        provider: 'anthropic_haiku',
+        model: 'claude-haiku-4-5',
+        apiKey: 'sk-ant-unit-test'
       })
     });
     expect(tested.response.status).toBe(200);
     expect(tested.json).toEqual({
       success: true,
+      provider: 'anthropic_haiku',
+      model: 'claude-haiku-4-5',
       message: 'Conexión establecida correctamente.'
     });
     expect(httpGetMock).toHaveBeenCalledWith(
-      'http://localhost:11434/api/tags',
-      { timeout: 3000, maxRedirects: 0 }
+      'https://api.anthropic.com/v1/models',
+      {
+        timeout: 10000,
+        maxRedirects: 0,
+        headers: {
+          'x-api-key': 'sk-ant-unit-test',
+          'anthropic-version': '2023-06-01'
+        }
+      }
     );
   });
 
-  it('exige modelo instalado al probar Ollama', async () => {
-    httpGetMock.mockResolvedValueOnce({
-      data: {
-        models: [{ name: 'otra-cosa:latest' }]
-      }
-    });
+  it('rechaza pruebas de IA sin API key o con proveedor eliminado (ollama)', async () => {
+    const oldEnv = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.MAPLEVAULT_ANTHROPIC_API_KEY;
+    try {
+      const noKey = await requestJson('/settings/ai/test', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'anthropic_haiku', model: 'claude-haiku-4-5' })
+      });
+      expect(noKey.response.status).toBe(400);
+      expect(noKey.json.success).toBe(false);
 
-    const { response, json } = await requestJson('/settings/ai/test', {
-      method: 'POST',
-      body: JSON.stringify({
-        url: 'http://localhost:11434',
-        provider: 'ollama',
-        model: 'llama3.2'
-      })
-    });
-
-    expect(response.status).toBe(400);
-    expect(json.success).toBe(false);
-    expect(json.message).toContain('no se encontró el modelo');
+      const oldOllama = await requestJson('/settings/ai/test', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'ollama', model: 'llama3.2', url: 'http://localhost:11434' })
+      });
+      expect(oldOllama.response.status).toBe(400);
+      expect(oldOllama.json.success).toBe(false);
+    } finally {
+      if (oldEnv !== undefined) process.env.ANTHROPIC_API_KEY = oldEnv;
+    }
   });
 
   it('restablece IA, genera memoria inicial y expone estado de traducción', async () => {

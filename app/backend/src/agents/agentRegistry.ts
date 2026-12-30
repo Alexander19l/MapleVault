@@ -72,7 +72,7 @@ export const MAPLEVAULT_AGENT_SYSTEM: AgentSystemProfile = {
       scope: ['app/backend/src/chatbot', 'app/backend/src/chatbot/__tests__'],
       riskLevel: 'medium',
       tokenStrategy: ['Usar fixtures compactas', 'Agrupar falsos positivos', 'Citar intención y entidades esperadas'],
-      guardrails: ['El parser no ejecuta acciones', 'Ollama no inventa datos', 'Toda escritura requiere token']
+      guardrails: ['El parser no ejecuta acciones', 'La IA no inventa datos ni sale de MapleVault', 'Toda escritura requiere token']
     },
     {
       id: 'manga-planner',
