@@ -23,10 +23,12 @@ mkdir -p "${DIST_DIR}"
 DESKTOP_CONTENT="[Desktop Entry]
 Name=MapleVault
 Comment=Biblioteca local de anime y manga con reproductor protegido y lector offline
+GenericName=Biblioteca de Anime y Manga
 Exec=/opt/maplevault/maplevault-tauri
-Icon=maplevault
+Icon=/opt/maplevault/maplevault.png
 Terminal=false
 Type=Application
+StartupNotify=true
 Categories=AudioVideo;Video;Utility;
 StartupWMClass=maplevault-tauri
 "
@@ -56,24 +58,26 @@ de anime y manga, lector offline y Maple Assistant con Claude Haiku / Gemini Fla
 %install
 mkdir -p %{buildroot}/opt/maplevault/resources
 mkdir -p %{buildroot}/usr/bin
-mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
 mkdir -p %{buildroot}/usr/share/applications
 
 install -m 0755 "${BIN_PATH}" %{buildroot}/opt/maplevault/maplevault-tauri
 install -m 0644 "${RES_HTML}" %{buildroot}/opt/maplevault/resources/player.html
 install -m 0644 "${RES_JS}" %{buildroot}/opt/maplevault/resources/player-renderer.js
+install -m 0644 "${ICON_PNG}" %{buildroot}/opt/maplevault/maplevault.png
 ln -sf /opt/maplevault/maplevault-tauri %{buildroot}/usr/bin/maplevault
-install -m 0644 "${ICON_PNG}" %{buildroot}/usr/share/icons/hicolor/256x256/apps/maplevault.png
-cat > %{buildroot}/usr/share/applications/maplevault.desktop <<'DESKTOP'
+install -m 0644 "${ICON_PNG}" %{buildroot}/usr/share/icons/hicolor/512x512/apps/maplevault.png
+cat > %{buildroot}/usr/share/applications/maplevault-tauri.desktop <<'DESKTOP'
 ${DESKTOP_CONTENT}DESKTOP
 
 %files
 /opt/maplevault/maplevault-tauri
+/opt/maplevault/maplevault.png
 /opt/maplevault/resources/player.html
 /opt/maplevault/resources/player-renderer.js
 /usr/bin/maplevault
-/usr/share/icons/hicolor/256x256/apps/maplevault.png
-/usr/share/applications/maplevault.desktop
+/usr/share/icons/hicolor/512x512/apps/maplevault.png
+/usr/share/applications/maplevault-tauri.desktop
 EOF
 
 rpmbuild --define "_topdir ${RPM_TOP}" -bb "${RPM_TOP}/SPECS/maplevault.spec"
@@ -102,7 +106,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${HOME}/.local/opt/maplevault"
 BIN_DIR="${HOME}/.local/bin"
-ICON_DIR="${HOME}/.local/share/icons/hicolor/256x256/apps"
+ICON_DIR="${HOME}/.local/share/icons/hicolor/512x512/apps"
 DESKTOP_DIR="${HOME}/.local/share/applications"
 
 if command -v ldd >/dev/null 2>&1; then
@@ -119,17 +123,21 @@ mkdir -p "${APP_DIR}/resources" "${BIN_DIR}" "${ICON_DIR}" "${DESKTOP_DIR}"
 install -m 0755 "${SCRIPT_DIR}/maplevault-tauri" "${APP_DIR}/maplevault-tauri"
 install -m 0644 "${SCRIPT_DIR}/resources/player.html" "${APP_DIR}/resources/player.html"
 install -m 0644 "${SCRIPT_DIR}/resources/player-renderer.js" "${APP_DIR}/resources/player-renderer.js"
+install -m 0644 "${SCRIPT_DIR}/maplevault.png" "${APP_DIR}/maplevault.png"
 install -m 0644 "${SCRIPT_DIR}/maplevault.png" "${ICON_DIR}/maplevault.png"
 ln -sf "${APP_DIR}/maplevault-tauri" "${BIN_DIR}/maplevault"
+rm -f "${DESKTOP_DIR}/maplevault.desktop"
 
-cat > "${DESKTOP_DIR}/maplevault.desktop" <<DESKTOP
+cat > "${DESKTOP_DIR}/maplevault-tauri.desktop" <<DESKTOP
 [Desktop Entry]
 Name=MapleVault
 Comment=Biblioteca local de anime y manga con reproductor protegido y lector offline
+GenericName=Biblioteca de Anime y Manga
 Exec=${APP_DIR}/maplevault-tauri
-Icon=maplevault
+Icon=${APP_DIR}/maplevault.png
 Terminal=false
 Type=Application
+StartupNotify=true
 Categories=AudioVideo;Video;Utility;
 StartupWMClass=maplevault-tauri
 DESKTOP
@@ -146,7 +154,9 @@ set -euo pipefail
 
 rm -rf "${HOME}/.local/opt/maplevault"
 rm -f "${HOME}/.local/bin/maplevault"
+rm -f "${HOME}/.local/share/applications/maplevault-tauri.desktop"
 rm -f "${HOME}/.local/share/applications/maplevault.desktop"
+rm -f "${HOME}/.local/share/icons/hicolor/512x512/apps/maplevault.png"
 rm -f "${HOME}/.local/share/icons/hicolor/256x256/apps/maplevault.png"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${HOME}/.local/share/applications" >/dev/null 2>&1 || true
 

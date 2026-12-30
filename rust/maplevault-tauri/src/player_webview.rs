@@ -432,7 +432,7 @@ pub fn open_player_window(
     let script = injection_script();
     let nav_app = app.clone();
     let nw_app = app.clone();
-    let built = WebviewWindowBuilder::new(app, PLAYER_WINDOW_LABEL, WebviewUrl::External(parsed_nav))
+    let mut builder = WebviewWindowBuilder::new(app, PLAYER_WINDOW_LABEL, WebviewUrl::External(parsed_nav))
         .title(&target.title)
         .inner_size(960.0, 540.0)
         .min_inner_size(640.0, 360.0)
@@ -456,8 +456,19 @@ pub fn open_player_window(
                 }
             }
             tauri::webview::NewWindowResponse::Deny
-        })
-        .build();
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = match builder.icon(icon.clone()) {
+            Ok(b) => b,
+            Err(err) => {
+                return PlayerOpenResponse {
+                    opened: false,
+                    error: Some(err.to_string()),
+                };
+            }
+        };
+    }
+    let built = builder.build();
 
     match built {
         Ok(win) => {

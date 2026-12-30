@@ -122,7 +122,7 @@ pub fn run() {
 
             let _ = setup_tray(app.handle());
 
-            let main_win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut main_builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MapleVault")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(1000.0, 700.0)
@@ -134,8 +134,11 @@ pub fn run() {
                         eprintln!("[MapleVault Desktop] Main window loaded: {}", payload.url());
                     }
                 })
-                .initialization_script(maplevault_desktop_core::bridge::TAURI_ELECTRON_API_BRIDGE_JS)
-                .build()?;
+                .initialization_script(maplevault_desktop_core::bridge::TAURI_ELECTRON_API_BRIDGE_JS);
+            if let Some(icon) = app.default_window_icon() {
+                main_builder = main_builder.icon(icon.clone())?;
+            }
+            let main_win = main_builder.build()?;
 
             let app_handle = app.handle().clone();
             main_win.on_window_event(move |event| {
