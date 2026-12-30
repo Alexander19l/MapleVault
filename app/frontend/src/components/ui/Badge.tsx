@@ -14,12 +14,12 @@ export const Badge: React.FC<BadgeProps> = ({
   const baseStyle = "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider select-none border";
 
   const variants = {
-    watching: "bg-[var(--status-watching)]/10 text-[var(--status-watching)] border-[var(--status-watching)]/20",
-    completed: "bg-[var(--status-completed)]/10 text-[var(--status-completed)] border-[var(--status-completed)]/20",
-    pending: "bg-[var(--status-pending)]/10 text-[var(--status-pending)] border-[var(--status-pending)]/20",
-    dropped: "bg-[var(--status-dropped)]/10 text-[var(--status-dropped)] border-[var(--status-dropped)]/20",
-    default: "bg-slate-800 text-[var(--text-muted)] border-slate-700/50",
-    accent: "bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] border-[var(--accent-primary)]/20"
+    watching: "bg-sky-950/90 text-sky-300 border-sky-400/40",
+    completed: "bg-emerald-950/90 text-emerald-300 border-emerald-400/40",
+    pending: "bg-amber-950/90 text-amber-300 border-amber-400/40",
+    dropped: "bg-rose-950/90 text-rose-300 border-rose-400/40",
+    default: "bg-slate-900/90 text-slate-200 border-slate-600/50",
+    accent: "bg-violet-950/90 text-violet-300 border-violet-400/40"
   };
 
   return (

@@ -95,7 +95,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-md maple-backdrop-enter"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/72 p-4 maple-backdrop-enter"
       role="presentation"
       onClick={onClose}
     >

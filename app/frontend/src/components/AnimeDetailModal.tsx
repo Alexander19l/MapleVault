@@ -103,6 +103,42 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
   
   // Scraper source provider toggle
   const [provider, setProvider] = useState<EpisodeProviderId>('animeav1');
+  const [autoSearching, setAutoSearching] = useState(false);
+
+  const AUTO_SEARCH_ORDER: EpisodeProviderId[] = ['animeav1', 'monoschinos', 'latanime', 'tioanime', 'jkanime', 'gogoanime', 'animepahe'];
+
+  const handleAutoFindProvider = async () => {
+    if (currentAnimeId <= 0 || autoSearching) return;
+    setAutoSearching(true);
+    setEpisodesError(null);
+    const requestId = ++episodesRequestId.current;
+    try {
+      for (const candidate of AUTO_SEARCH_ORDER) {
+        if (requestId !== episodesRequestId.current) return;
+        try {
+          let res: any;
+          if (candidate === 'animeav1') res = await api.getAnimeEpisodes(currentAnimeId);
+          else if (candidate === 'tioanime') res = await api.getTioAnimeEpisodes(currentAnimeId);
+          else if (candidate === 'jkanime') res = await api.getJKAnimeEpisodes(currentAnimeId);
+          else if (candidate === 'animeflv') res = await api.getAnimeFLVEpisodes(currentAnimeId);
+          else res = await api.getExternalSourceEpisodes(candidate, currentAnimeId);
+          const list = res?.episodes || [];
+          if (list.length > 0) {
+            setProvider(candidate);
+            setEpisodes(list);
+            setEpisodesError(null);
+            notifications.success(`Episodios encontrados en ${getEpisodeProvider(candidate).label} (${list.length}).`);
+            return;
+          }
+        } catch {
+          // Try next active provider
+        }
+      }
+      setEpisodesError('No se encontraron episodios disponibles en las fuentes activas (AnimeAV1, LatAnime, TioAnime, JKAnime, Gogoanime, Animepahe).');
+    } finally {
+      setAutoSearching(false);
+    }
+  };
 
   const loadAnimeDetails = useCallback(async (targetId: number) => {
     try {
@@ -784,10 +820,36 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
                 </div>
               ) : episodesError ? (
                 <div className="p-5 border border-rose-500/25 bg-rose-500/5 rounded-2xl text-center space-y-3">
-                  <p className="text-xs text-rose-450 font-bold">{episodesError}</p>
-                  
+                  <p className="text-xs text-rose-300 font-bold">{episodesError}</p>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    {(['animeav1', 'monoschinos', 'latanime', 'tioanime', 'jkanime', 'gogoanime', 'animepahe'] as EpisodeProviderId[])
+                      .filter(id => id !== provider)
+                      .map(id => {
+                        const opt = getEpisodeProvider(id);
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setProvider(id)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-medium)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[10px] font-bold text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-white cursor-pointer"
+                          >
+                            <EpisodeLanguageFlag language={opt.language} />
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    <button
+                      type="button"
+                      disabled={autoSearching}
+                      onClick={() => void handleAutoFindProvider()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-[10px] font-bold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Search className="h-3 w-3" />
+                      {autoSearching ? 'Buscando...' : 'Buscar automáticamente'}
+                    </button>
+                  </div>
                   {/* Source Toggle inside error callout to allow easy recovery */}
-                  <div className="flex justify-center pt-2">
+                  <div className="flex justify-center pt-1">
                     <EpisodeProviderSelect
                       value={provider}
                       onChange={setProvider}
@@ -799,7 +861,18 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
               ) : episodes.length === 0 ? (
                 <div className="p-10 text-center text-[var(--text-dim)] text-xs border border-[var(--border-light)] border-dashed rounded-2xl bg-slate-900/10 space-y-3">
                   <p>No hay episodios disponibles para esta serie en este momento en la fuente seleccionada.</p>
-                  <div className="flex justify-center pt-2">
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={autoSearching}
+                      onClick={() => void handleAutoFindProvider()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-[10px] font-bold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Search className="h-3 w-3" />
+                      {autoSearching ? 'Buscando...' : 'Buscar en todas las fuentes'}
+                    </button>
+                  </div>
+                  <div className="flex justify-center pt-1">
                     <EpisodeProviderSelect
                       value={provider}
                       onChange={setProvider}
@@ -1001,7 +1074,10 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
                               Reproducción de video en línea ({getEpisodeProvider(provider).label})
                             </p>
                           </div>
-
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-300">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            AdBlock · 0 Popups
+                          </span>
                         </div>
 
                         {/* Embed Servers Controls */}

@@ -250,6 +250,27 @@ export interface Settings {
   };
 }
 
+export interface MangaLinkedSource {
+  source: string;
+  label: string;
+  externalId: string;
+  title: string;
+  sourceUrl?: string | null;
+  isPrimary: boolean;
+  chapterCount: number;
+}
+
+export interface MangaSimilarSourceMatch {
+  source: string;
+  providerLabel: string;
+  externalId: string;
+  title: string;
+  coverUrl?: string | null;
+  year?: number | null;
+  sourceUrl: string;
+  similarity: number;
+}
+
 export interface MangaItem {
   id: number;
   external_id?: number | string | null;
@@ -281,6 +302,8 @@ export interface MangaItem {
   chapters_read?: number | null;
   volumes_read?: number | null;
   notes?: string | null;
+  linked_sources_count?: number | null;
+  linkedSources?: MangaLinkedSource[];
   synopsis_original?: string | null;
   translation?: {
     translated: boolean;
@@ -368,6 +391,7 @@ export interface MangaOnlineTag {
 
 export interface MangaOnlineChapter {
   id: string;
+  source?: string;
   number?: number;
   volume?: string;
   title?: string;

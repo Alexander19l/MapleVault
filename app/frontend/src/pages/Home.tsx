@@ -161,11 +161,17 @@ export const Home: React.FC<HomeProps> = ({ onViewDetails, onNavigate, refreshTr
                 onClick={() => onViewDetails(rec.id)}
                 className="flex cursor-pointer space-x-3 border border-dark-border/40 bg-slate-900/40 p-3 transition-colors hover:border-primary-500/40 hover:bg-slate-900/70"
               >
-                <img
-                  src={rec.cover_image}
-                  alt={rec.title}
-                  className="h-24 w-18 shrink-0 object-cover"
-                />
+                {rec.cover_image ? (
+                  <img
+                    src={rec.cover_image}
+                    alt={rec.title}
+                    className="h-24 w-18 shrink-0 object-cover"
+                  />
+                ) : (
+                  <div className="flex h-24 w-18 shrink-0 items-center justify-center bg-slate-950/70 text-[9px] font-bold uppercase tracking-wider text-slate-600">
+                    Sin img
+                  </div>
+                )}
                 <div className="flex flex-col justify-between py-1 min-w-0">
                   <div>
                     <h4 className="text-sm font-bold text-white truncate">{rec.title}</h4>

@@ -63,6 +63,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onClose
 }) => {
   const [isAiEnabled, setIsAiEnabled] = useState(false);
+  const [aiLabel, setAiLabel] = useState('Asistente IA');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [historyMessages, setHistoryMessages] = useState<ChatMessage[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -164,11 +165,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const checkAiStatus = async () => {
     try {
       const settings = await api.getAISettings();
-      setIsAiEnabled(settings?.enabled || false);
+      setIsAiEnabled(Boolean(settings?.enabled));
+      setAiLabel(settings?.provider === 'anthropic_haiku' ? 'Claude Haiku' : 'Gemini Flash');
     } catch (err) {
       console.error(err);
     }
   };
+
+  useEffect(() => {
+    const onUpdated = () => { void checkAiStatus(); };
+    window.addEventListener('maplevault:ai-settings-updated', onUpdated);
+    return () => window.removeEventListener('maplevault:ai-settings-updated', onUpdated);
+  }, []);
 
   const loadCapabilities = async () => {
     try {
@@ -275,12 +283,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               {isAiEnabled ? (
                 <p className="flex min-w-0 items-center text-[9px] font-bold text-green-400">
                   <span className="mr-1 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-green-400"></span>
-                  <span className="truncate">Llama 3.2 activo</span>
+                  <span className="truncate">{aiLabel} activo</span>
                 </p>
               ) : (
                 <p className="flex min-w-0 items-center text-[9px] font-bold text-emerald-400">
                   <span className="mr-1 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"></span>
-                  <span className="truncate">Motor local activo</span>
+                  <span className="truncate">Motor local rápido</span>
                 </p>
               )}
             </div>

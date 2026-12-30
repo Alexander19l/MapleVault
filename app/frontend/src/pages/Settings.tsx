@@ -27,8 +27,52 @@ import {
   LoaderCircle,
   ExternalLink,
   Link2,
-  Server
+  Server,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Trash2
 } from 'lucide-react';
+
+const AI_PROVIDER_OPTIONS = {
+  gemini_flash: {
+    label: 'Gemini Flash (Google)',
+    defaultModel: 'gemini-2.5-flash-lite',
+    url: 'https://generativelanguage.googleapis.com',
+    placeholder: 'Pega tu API key de Google AI Studio (AIza...)',
+    models: [
+      { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (Recomendado · Ultra económico)' },
+      { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Más preciso)' }
+    ]
+  },
+  anthropic_haiku: {
+    label: 'Claude Haiku (Anthropic)',
+    defaultModel: 'claude-haiku-4-5',
+    url: 'https://api.anthropic.com',
+    placeholder: 'Pega tu API key de Anthropic (sk-ant-...)',
+    models: [
+      { id: 'claude-haiku-4-5', label: 'claude-haiku-4-5 (Recomendado · Prompt Caching)' },
+      { id: 'claude-3-5-haiku-latest', label: 'claude-3-5-haiku-latest (Alternativa Haiku)' }
+    ]
+  }
+} as const;
+
+type AIProviderId = keyof typeof AI_PROVIDER_OPTIONS;
+
+const formatKeySourceLabel = (source?: string): string => {
+  switch (source) {
+    case 'keyring':
+      return 'Llavero cifrado del SO';
+    case 'dpapi':
+      return 'Windows DPAPI';
+    case 'env':
+      return 'Variable de entorno';
+    case 'memory':
+      return 'Sesión en memoria';
+    default:
+      return 'Sin clave configurada';
+  }
+};
 
 interface SettingsProps {
   onRefreshData?: () => void;
@@ -118,16 +162,32 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
   // Borrado de Catálogo
   const [keepUserList, setKeepUserList] = useState(true);
 
-  // AI Settings
-  const [aiSettings, setAiSettings] = useState<any>({
-    provider: 'ollama',
-    model: 'llama3.2',
-    url: 'http://localhost:11434',
-    temperature: 0.3,
-    contextLimit: 4096,
-    maxTokens: 500,
-    enabled: false
+  // AI Settings (Claude Haiku / Gemini Flash ONLY)
+  const [aiSettings, setAiSettings] = useState<{
+    provider: AIProviderId;
+    model: string;
+    url: string;
+    temperature: number;
+    contextLimit: number;
+    maxTokens: number;
+    enabled: boolean;
+    hasApiKey?: boolean;
+    apiKeySource?: string;
+    configuredProviders?: Record<string, { hasApiKey: boolean; source: string }>;
+  }>({
+    provider: 'gemini_flash',
+    model: 'gemini-2.5-flash-lite',
+    url: 'https://generativelanguage.googleapis.com',
+    temperature: 0.1,
+    contextLimit: 8192,
+    maxTokens: 512,
+    enabled: false,
+    hasApiKey: false,
+    apiKeySource: 'none'
   });
+  const [aiApiKeyInput, setAiApiKeyInput] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [clearingApiKey, setClearingApiKey] = useState(false);
   const [testAiStatus, setTestAiStatus] = useState<string | null>(null);
   const [actionHistory, setActionHistory] = useState<ChatActionHistoryItem[]>([]);
   const [actionHistoryLoading, setActionHistoryLoading] = useState(false);
@@ -444,7 +504,21 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
         translation: translationSettings
       });
       await (window as any).electronAPI?.closeBehavior?.set?.(closeBehavior);
-      await api.setAISettings(aiSettings);
+      await api.setAISettings({
+        provider: aiSettings.provider,
+        model: aiSettings.model,
+        url: AI_PROVIDER_OPTIONS[aiSettings.provider].url,
+        temperature: aiSettings.temperature,
+        contextLimit: aiSettings.contextLimit,
+        maxTokens: aiSettings.maxTokens,
+        enabled: aiSettings.enabled,
+        ...(aiApiKeyInput.trim() ? { apiKey: aiApiKeyInput.trim() } : {})
+      });
+      setAiApiKeyInput('');
+      setShowApiKey(false);
+      const refreshedAi = await api.getAISettings();
+      if (refreshedAi) setAiSettings(refreshedAi);
+      window.dispatchEvent(new CustomEvent('maplevault:ai-settings-updated'));
 
       const startupApi = (window as any).electronAPI?.startup;
       if (startupSupported && startupApi?.set) {
@@ -583,24 +657,65 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
     }
   };
 
+  const handleAiProviderChange = (nextProvider: AIProviderId) => {
+    const meta = AI_PROVIDER_OPTIONS[nextProvider];
+    const providerKeyInfo = aiSettings.configuredProviders?.[nextProvider];
+    setAiApiKeyInput('');
+    setShowApiKey(false);
+    setAiSettings({
+      ...aiSettings,
+      provider: nextProvider,
+      model: meta.defaultModel,
+      url: meta.url,
+      hasApiKey: providerKeyInfo ? providerKeyInfo.hasApiKey : false,
+      apiKeySource: providerKeyInfo ? providerKeyInfo.source : 'none'
+    });
+  };
+
+  const handleClearAiApiKey = async () => {
+    if (await showConfirm(`¿Eliminar la API key guardada para ${AI_PROVIDER_OPTIONS[aiSettings.provider].label}?`)) {
+      try {
+        setClearingApiKey(true);
+        await api.setAISettings({ provider: aiSettings.provider, clearApiKey: true });
+        setAiApiKeyInput('');
+        const refreshed = await api.getAISettings();
+        if (refreshed) setAiSettings(refreshed);
+        window.dispatchEvent(new CustomEvent('maplevault:ai-settings-updated'));
+        setTestAiStatus('API key eliminada del almacenamiento seguro.');
+        setTimeout(() => setTestAiStatus(null), 5000);
+      } catch (err: any) {
+        setTestAiStatus(err.response?.data?.error || err.message || 'No se pudo eliminar la API key.');
+      } finally {
+        setClearingApiKey(false);
+      }
+    }
+  };
+
   const handleTestAiConnection = async () => {
     try {
-      setTestAiStatus('Conectando...');
-      const res = await api.testAIConnection({ url: aiSettings.url, provider: aiSettings.provider, model: aiSettings.model });
+      setTestAiStatus('Probando conexión...');
+      const res = await api.testAIConnection({
+        provider: aiSettings.provider,
+        model: aiSettings.model,
+        ...(aiApiKeyInput.trim() ? { apiKey: aiApiKeyInput.trim() } : {})
+      });
       setTestAiStatus(res.message);
       setTimeout(() => setTestAiStatus(null), 5000);
     } catch (err: any) {
       setTestAiStatus(err.response?.data?.message || err.message);
-      setTimeout(() => setTestAiStatus(null), 15000); // 15 secs so they can read instructions
+      setTimeout(() => setTestAiStatus(null), 15000);
     }
   };
 
   const handleResetAiSettings = async () => {
-    if (await showConfirm("¿Restablecer configuración de IA a valores por defecto?")) {
+    if (await showConfirm("¿Restablecer configuración de IA y eliminar las API keys guardadas?")) {
       try {
         await api.resetAISettings();
+        setAiApiKeyInput('');
+        setShowApiKey(false);
         const aiData = await api.getAISettings();
         setAiSettings(aiData);
+        window.dispatchEvent(new CustomEvent('maplevault:ai-settings-updated'));
       } catch (err) {
         console.error(err);
       }
@@ -1124,14 +1239,29 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
         )}
       </section>
 
-      {/* Sección: Modelo local de IA */}
+      {/* Sección: Asistente IA (Claude Haiku / Gemini Flash) */}
       <section className="p-6 bg-dark-card border border-dark-border/40 rounded-3xl space-y-4">
-        <h3 className="text-sm font-bold text-slate-350 uppercase tracking-widest flex items-center">
-          <BrainCircuit className="h-4.5 w-4.5 text-green-500 mr-2" />
-          Modelo Local de IA (Ollama)
-        </h3>
-        <p className="text-slate-400 text-xs">
-          Conecta el Asistente NLP con un LLM local (como Llama 3.2) para que procese lenguaje natural complejo de manera 100% privada y offline. Si esto falla, el asistente volverá automáticamente al motor local rápido.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-350 uppercase tracking-widest flex items-center">
+            <BrainCircuit className="h-4.5 w-4.5 text-emerald-400 mr-2" />
+            Asistente IA (Claude Haiku / Gemini Flash)
+          </h3>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold ${
+              aiSettings.hasApiKey
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                : 'border-slate-700 bg-slate-900/70 text-slate-400'
+            }`}
+          >
+            <KeyRound className="h-3 w-3" />
+            {aiSettings.hasApiKey
+              ? `Clave guardada · ${formatKeySourceLabel(aiSettings.apiKeySource)}`
+              : 'Sin clave configurada'}
+          </span>
+        </div>
+
+        <p className="text-slate-400 text-xs leading-relaxed">
+          Usa únicamente modelos ligeros y económicos para interpretar frases ambiguas que el motor local rápido ($0) no reconozca directamente. No se ejecuta ningún modelo local pesado.
         </p>
 
         <div className="space-y-4 bg-slate-900/40 p-4 border border-dark-border/60 rounded-2xl">
@@ -1140,49 +1270,92 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
               type="checkbox"
               id="ai-enabled"
               checked={aiSettings.enabled}
-              onChange={(e) => setAiSettings({...aiSettings, enabled: e.target.checked})}
-              className="h-4 w-4 accent-green-600 cursor-pointer"
+              onChange={(e) => setAiSettings({ ...aiSettings, enabled: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500 cursor-pointer"
             />
-            <label htmlFor="ai-enabled" className="text-xs font-bold text-green-400 cursor-pointer select-none">
-              Activar Maple Assistant avanzado (Ollama / Llama 3.2)
+            <label htmlFor="ai-enabled" className="text-xs font-bold text-emerald-300 cursor-pointer select-none">
+              Activar enrutamiento inteligente con {AI_PROVIDER_OPTIONS[aiSettings.provider].label}
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">Proveedor</label>
+              <label htmlFor="ai-provider" className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                Proveedor API
+              </label>
               <select
+                id="ai-provider"
                 value={aiSettings.provider}
-                onChange={(e) => setAiSettings({...aiSettings, provider: e.target.value})}
-                className="w-full bg-slate-800 border border-dark-border text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-green-500 opacity-70 cursor-not-allowed"
-                disabled
+                onChange={(e) => handleAiProviderChange(e.target.value as AIProviderId)}
+                className="w-full bg-slate-800 border border-dark-border text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500"
               >
-                <option value="ollama">Ollama (Exclusivo)</option>
+                <option value="gemini_flash">Gemini Flash (Google)</option>
+                <option value="anthropic_haiku">Claude Haiku (Anthropic)</option>
               </select>
             </div>
-            
-            <div className="space-y-2">
-              <label className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">Modelo</label>
-              <input
-                type="text"
-                value="llama3.2"
-                className="w-full bg-slate-800 border border-dark-border text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-green-500 opacity-70 cursor-not-allowed"
-                disabled
-              />
-            </div>
 
             <div className="space-y-2">
-              <label className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">URL Local</label>
-              <input
-                type="text"
-                value={aiSettings.url}
-                onChange={(e) => setAiSettings({...aiSettings, url: e.target.value})}
-                placeholder="http://localhost:11434"
-                className="w-full bg-slate-800 border border-dark-border text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-green-500"
-              />
+              <label htmlFor="ai-model" className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                Modelo
+              </label>
+              <select
+                id="ai-model"
+                value={aiSettings.model}
+                onChange={(e) => setAiSettings({ ...aiSettings, model: e.target.value })}
+                className="w-full bg-slate-800 border border-dark-border text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500"
+              >
+                {AI_PROVIDER_OPTIONS[aiSettings.provider].models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="ai-api-key" className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                  API Key de {AI_PROVIDER_OPTIONS[aiSettings.provider].label}
+                </label>
+                {aiSettings.hasApiKey && aiSettings.apiKeySource !== 'env' && (
+                  <button
+                    type="button"
+                    disabled={clearingApiKey}
+                    onClick={handleClearAiApiKey}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Eliminar clave
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id="ai-api-key"
+                  type={showApiKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={aiApiKeyInput}
+                  onChange={(e) => setAiApiKeyInput(e.target.value)}
+                  placeholder={
+                    aiSettings.hasApiKey
+                      ? 'Clave ya guardada de forma segura — escribe aquí solo para reemplazarla'
+                      : AI_PROVIDER_OPTIONS[aiSettings.provider].placeholder
+                  }
+                  className="w-full bg-slate-800 border border-dark-border text-white text-xs pl-3 pr-10 py-2 rounded-xl focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((v) => !v)}
+                  aria-label={showApiKey ? 'Ocultar API key' : 'Mostrar API key'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 sm:col-span-2">
               <label className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider">
                 Temperatura: {aiSettings.temperature}
               </label>
@@ -1190,17 +1363,29 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
                 type="range"
                 min="0" max="1" step="0.1"
                 value={aiSettings.temperature}
-                onChange={(e) => setAiSettings({...aiSettings, temperature: parseFloat(e.target.value)})}
-                className="w-full accent-green-500"
+                onChange={(e) => setAiSettings({ ...aiSettings, temperature: parseFloat(e.target.value) })}
+                className="w-full accent-emerald-500"
               />
             </div>
+          </div>
+
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] text-slate-300 space-y-1">
+            <p className="font-bold text-emerald-300 flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Protección de claves y alcance restringido
+            </p>
+            <ul className="list-disc list-inside space-y-0.5 text-[10px] text-slate-400">
+              <li>Las claves nunca se guardan en <code>database.sqlite</code> ni <code>settings.json</code> (usan llavero del SO / DPAPI).</li>
+              <li>Los comandos claros se resuelven localmente a costo $0; solo las frases ambiguas usan la API elegida.</li>
+              <li>El asistente está limitado exclusivamente a funciones de MapleVault (sin acceso al sistema ni respuestas fuera de tema) y toda escritura requiere confirmación manual.</li>
+            </ul>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-dark-border/40">
             <button
               type="button"
               onClick={handleTestAiConnection}
-              className="py-2 bg-slate-800 hover:bg-slate-750 border border-dark-border text-green-400 hover:text-green-300 rounded-xl text-xs font-semibold flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
+              className="py-2 bg-slate-800 hover:bg-slate-750 border border-dark-border text-emerald-400 hover:text-emerald-300 rounded-xl text-xs font-semibold flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
             >
               <Zap className="h-4 w-4" />
               <span>Probar Conexión</span>
@@ -1229,7 +1414,7 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
             </button>
           </div>
           {testAiStatus && (
-            <div className={`mt-2 p-3 rounded-lg border text-xs whitespace-pre-wrap ${testAiStatus.includes('error') || testAiStatus.includes('no se encontró') ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-green-500/10 border-green-500/30 text-green-300'}`}>
+            <div className={`mt-2 p-3 rounded-lg border text-xs whitespace-pre-wrap ${testAiStatus.toLowerCase().includes('error') || testAiStatus.toLowerCase().includes('falta') ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'}`}>
               {testAiStatus}
             </div>
           )}

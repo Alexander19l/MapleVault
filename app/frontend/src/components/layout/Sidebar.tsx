@@ -24,28 +24,38 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ activePage, setActivePage }) => {
   const [dbStatus, setDbStatus] = useState<'connected' | 'disconnected'>('connected');
   const [aiStatus, setAiStatus] = useState<'active' | 'inactive'>('inactive');
+  const [aiProviderLabel, setAiProviderLabel] = useState<string>('Asistente IA');
 
   useEffect(() => {
     checkConnectionStatus();
+    const onAiUpdated = () => { void checkConnectionStatus(); };
+    window.addEventListener('maplevault:ai-settings-updated', onAiUpdated);
     const intervalId = window.setInterval(() => {
       checkConnectionStatus();
     }, 60000);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.removeEventListener('maplevault:ai-settings-updated', onAiUpdated);
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   const checkConnectionStatus = async () => {
     try {
       const aiSettings = await api.getAISettings();
+      setDbStatus('connected');
       if (aiSettings && aiSettings.enabled) {
-        setDbStatus('connected');
         setAiStatus('active');
+        setAiProviderLabel(
+          aiSettings.provider === 'anthropic_haiku' ? 'Claude Haiku' : 'Gemini Flash'
+        );
       } else {
-        setDbStatus('connected');
         setAiStatus('inactive');
+        setAiProviderLabel('Asistente IA');
       }
     } catch (_err) {
       setDbStatus('disconnected');
       setAiStatus('inactive');
+      setAiProviderLabel('Asistente IA');
     }
   };
 
@@ -213,7 +223,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activePage, setActivePage }) =
             ) : (
               <BrainCircuit className="h-3 w-3 text-[var(--text-dim)]" />
             )}
-            <span className="text-[10px] text-[var(--text-dim)]">Ollama NLP</span>
+            <span className="text-[10px] text-[var(--text-dim)]">{aiProviderLabel}</span>
           </div>
           <span className="text-[9px] font-bold text-[var(--text-muted)] uppercase">
             {aiStatus === 'active' ? 'Activo' : 'Inactivo'}

@@ -37,6 +37,7 @@ interface MangaReaderProps {
   chapterLabel: string;
   pages: string[];
   totalPages?: number;
+  quality?: 'data' | 'data-saver';
   onPageRequest?: (index: number) => Promise<string | null>;
   downloadLoading?: boolean;
   onClose: () => void;
@@ -97,6 +98,7 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
   chapterLabel,
   pages,
   totalPages,
+  quality,
   onPageRequest,
   downloadLoading = false,
   onClose,
@@ -316,7 +318,18 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
           </TooltipIconButton>
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-white">{title}</p>
-            <p className="truncate text-[11px] text-slate-400">{chapterLabel}</p>
+            <div className="flex items-center gap-2">
+              <p className="truncate text-[11px] text-slate-400">{chapterLabel}</p>
+              {quality && (
+                <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                  quality === 'data'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-300'
+                }`}>
+                  {quality === 'data' ? 'Calidad máxima' : 'Ahorro'}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

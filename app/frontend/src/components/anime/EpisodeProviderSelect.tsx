@@ -2,6 +2,8 @@ import React from 'react';
 
 export type EpisodeProviderId =
   | 'animeav1'
+  | 'monoschinos'
+  | 'latanime'
   | 'tioanime'
   | 'jkanime'
   | 'animeflv'
@@ -19,6 +21,8 @@ export interface EpisodeProviderOption {
 
 export const EPISODE_PROVIDERS: EpisodeProviderOption[] = [
   { id: 'animeav1', label: 'AnimeAV1', language: 'es' },
+  { id: 'monoschinos', label: 'MonosChinos', language: 'es' },
+  { id: 'latanime', label: 'LatAnime', language: 'es' },
   { id: 'tioanime', label: 'TioAnime', language: 'es' },
   { id: 'jkanime', label: 'JKAnime', language: 'es' },
   { id: 'animeflv', label: 'AnimeFLV', language: 'es' },

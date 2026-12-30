@@ -113,11 +113,9 @@
 @keyframes maple-backdrop-in {
   from {
     opacity: 0;
-    backdrop-filter: blur(0);
   }
   to {
     opacity: 1;
-    backdrop-filter: blur(12px);
   }
 }
 
@@ -133,30 +131,34 @@
 }
 
 @layer utilities {
+  .maple-card-virt {
+    content-visibility: auto;
+    contain-intrinsic-size: 220px 340px;
+  }
+
   .maple-page-enter {
-    animation: maple-page-in 180ms ease-out both;
+    animation: maple-page-in 140ms ease-out both;
   }
 
   .maple-panel-enter {
-    animation: maple-panel-in 180ms ease-out both;
+    animation: maple-panel-in 140ms ease-out both;
   }
 
   .maple-backdrop-enter {
-    animation: maple-backdrop-in 160ms ease-out both;
+    animation: maple-backdrop-in 120ms ease-out both;
   }
 
   .maple-list-enter {
-    animation: maple-list-in 180ms ease-out both;
+    animation: maple-list-in 140ms ease-out both;
   }
 
   .maple-interactive {
     transition:
-      transform 160ms ease,
-      background-color 160ms ease,
-      border-color 160ms ease,
-      color 160ms ease,
-      box-shadow 160ms ease,
-      opacity 160ms ease;
+      transform 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      opacity 140ms ease;
   }
 
   .maple-interactive:hover {

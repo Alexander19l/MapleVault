@@ -12,15 +12,23 @@ interface ChapterListItemProps {
    * la apertura siempre cae a online si no hay copia local.
    */
   showOnlineFallbackHint?: boolean;
+  sourceLabel?: string;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
   onOpen: () => void;
   onDownload?: () => void;
   downloadLoading?: boolean;
 }
 
-export const ChapterListItem: React.FC<ChapterListItemProps> = ({
+export const ChapterListItem: React.FC<ChapterListItemProps> = React.memo(({
   chapter,
   offline = false,
   showOnlineFallbackHint = false,
+  sourceLabel,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
   onOpen,
   onDownload,
   downloadLoading = false
@@ -32,8 +40,21 @@ export const ChapterListItem: React.FC<ChapterListItemProps> = ({
   return (
     <div
       data-testid="manga-chapter-row"
-      className="flex items-center justify-between gap-3 rounded-md border border-[var(--border-soft)] bg-slate-950/45 px-3 py-2"
+      className={`flex items-center justify-between gap-2.5 rounded-md border px-3 py-2 transition-colors ${
+        selected
+          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+          : 'border-[var(--border-soft)] bg-slate-950/45 hover:border-[var(--border-medium)]'
+      }`}
     >
+      {selectable && onToggleSelect && (
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelect}
+          aria-label={`Seleccionar ${label}`}
+          className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+        />
+      )}
       <button
         type="button"
         onClick={onOpen}
@@ -47,8 +68,11 @@ export const ChapterListItem: React.FC<ChapterListItemProps> = ({
         </span>
         <span className="mt-1 flex flex-wrap items-center gap-1.5">
           <span className="status-badge bg-slate-800 text-[var(--text-dim)]">{chapter.language}</span>
+          {sourceLabel && (
+            <span className="status-badge bg-sky-500/15 text-sky-300">{sourceLabel}</span>
+          )}
           {chapter.group && (
-            <span className="status-badge bg-slate-800 text-[var(--text-dim)]" title="Grupo de traducción">
+            <span className="status-badge max-w-36 truncate bg-slate-800 text-[var(--text-dim)]" title={chapter.group}>
               {chapter.group}
             </span>
           )}
@@ -78,4 +102,5 @@ export const ChapterListItem: React.FC<ChapterListItemProps> = ({
       )}
     </div>
   );
-};
+});
+ChapterListItem.displayName = 'ChapterListItem';

@@ -54,6 +54,76 @@ client.interceptors.request.use(async config => {
   return config;
 });
 
+// Lightweight 30s client-side GET cache so tab switches are instant without flashing spinners.
+const GET_CACHE_TTL_MS = 30_000;
+const GET_CACHE_MAX_ENTRIES = 120;
+const getCache = new Map<string, { expiresAt: number; response: any }>();
+
+const shouldCacheGet = (url: string, config?: { responseType?: string; params?: Record<string, any> }) => {
+  if (config?.responseType === 'blob' || config?.responseType === 'arraybuffer') return false;
+  if (
+    url.startsWith('/health') ||
+    url.startsWith('/chatbot/history') ||
+    url.startsWith('/scraping/jobs') ||
+    url.includes('/page-proxy') ||
+    url.includes('/download') ||
+    url.endsWith('/pages')
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const cacheKeyFor = (url: string, config?: { params?: Record<string, any> }) => {
+  const params = config?.params ? JSON.stringify(Object.entries(config.params).sort(([a], [b]) => a.localeCompare(b))) : '';
+  return `${url}?${params}`;
+};
+
+export const invalidateApiCache = () => {
+  getCache.clear();
+};
+
+const rawGet = client.get.bind(client);
+const rawPost = client.post.bind(client);
+const rawPut = client.put.bind(client);
+const rawDelete = client.delete.bind(client);
+
+client.get = ((url: string, config?: any) => {
+  if (!shouldCacheGet(url, config)) {
+    return rawGet(url, config);
+  }
+  const key = cacheKeyFor(url, config);
+  const hit = getCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return Promise.resolve(hit.response);
+  }
+  return rawGet(url, config).then(response => {
+    if (response.status >= 200 && response.status < 300) {
+      if (getCache.size >= GET_CACHE_MAX_ENTRIES) {
+        const oldest = getCache.keys().next().value;
+        if (oldest !== undefined) getCache.delete(oldest);
+      }
+      getCache.set(key, { expiresAt: Date.now() + GET_CACHE_TTL_MS, response });
+    }
+    return response;
+  });
+}) as typeof client.get;
+
+client.post = ((url: string, data?: any, config?: any) => {
+  invalidateApiCache();
+  return rawPost(url, data, config);
+}) as typeof client.post;
+
+client.put = ((url: string, data?: any, config?: any) => {
+  invalidateApiCache();
+  return rawPut(url, data, config);
+}) as typeof client.put;
+
+client.delete = ((url: string, config?: any) => {
+  invalidateApiCache();
+  return rawDelete(url, config);
+}) as typeof client.delete;
+
 export const api = {
   // Animes (Catálogo)
   getAnimeList: async (filters: {
@@ -224,6 +294,7 @@ export const api = {
     q?: string;
     status?: string;
     format?: string;
+    source?: string;
     sort?: string;
     limit: number;
     offset: number;
@@ -275,8 +346,44 @@ export const api = {
     return response.data;
   },
 
-  getMangaChapters: async (mangaId: number): Promise<{ chapters: MangaOnlineChapter[] }> => {
+  getMangaChapters: async (mangaId: number): Promise<{ chapters: MangaOnlineChapter[]; linkedSources?: import('../types').MangaLinkedSource[] }> => {
     const response = await client.get(`/manga/${mangaId}/chapters`);
+    return response.data;
+  },
+
+  getMangaSimilarSources: async (mangaId: number): Promise<{ matches: import('../types').MangaSimilarSourceMatch[]; linkedSources: import('../types').MangaLinkedSource[] }> => {
+    const response = await client.get(`/manga/${mangaId}/similar-sources`);
+    return response.data;
+  },
+
+  linkMangaSource: async (
+    mangaId: number,
+    payload: { source: string; externalId: string; title: string; sourceUrl?: string; makePrimary?: boolean }
+  ): Promise<{ linked: boolean; source: string; addedChapters: number; linkedSources: import('../types').MangaLinkedSource[] }> => {
+    const response = await client.post(`/manga/${mangaId}/link-source`, payload);
+    return response.data;
+  },
+
+  setMangaPrimarySource: async (
+    mangaId: number,
+    source: string
+  ): Promise<{ updated: boolean; linkedSources: import('../types').MangaLinkedSource[] }> => {
+    const response = await client.put(`/manga/${mangaId}/primary-source`, { source });
+    return response.data;
+  },
+
+  unlinkMangaSource: async (
+    mangaId: number,
+    source: string
+  ): Promise<{ unlinked: boolean; linkedSources: import('../types').MangaLinkedSource[] }> => {
+    const response = await client.delete(`/manga/${mangaId}/link-source/${encodeURIComponent(source)}`);
+    return response.data;
+  },
+
+  syncMangaChapters: async (
+    mangaId: number
+  ): Promise<{ synced: Array<{ source: string; chapters: number }>; linkedSources: import('../types').MangaLinkedSource[] }> => {
+    const response = await client.post(`/manga/${mangaId}/sync-chapters`);
     return response.data;
   },
 
@@ -313,7 +420,7 @@ export const api = {
 
   getMangaOnlinePages: async (
     chapterId: string,
-    quality: 'data' | 'data-saver' = 'data-saver',
+    quality: 'data' | 'data-saver' = 'data',
     source = 'mangadex'
   ): Promise<MangaOnlinePages> => {
     const response = await client.get(`/manga/online/chapters/${encodeURIComponent(chapterId)}/pages`, {
@@ -326,7 +433,7 @@ export const api = {
     chapterId: string,
     series: string,
     chapter: string,
-    quality: 'data' | 'data-saver' = 'data-saver',
+    quality: 'data' | 'data-saver' = 'data',
     source = 'mangadex'
   ): Promise<Blob> => {
     const response = await client.get(`/manga/online/chapters/${encodeURIComponent(chapterId)}/download`, {
@@ -386,17 +493,38 @@ export const api = {
     return response.data;
   },
 
-  // AI Settings
-  getAISettings: async () => {
+  // AI Settings (Claude Haiku / Gemini Flash ONLY)
+  getAISettings: async (): Promise<{
+    provider: 'anthropic_haiku' | 'gemini_flash';
+    model: string;
+    url: string;
+    temperature: number;
+    contextLimit: number;
+    maxTokens: number;
+    enabled: boolean;
+    hasApiKey?: boolean;
+    apiKeySource?: 'keyring' | 'dpapi' | 'env' | 'memory' | 'none';
+    configuredProviders?: Record<string, { hasApiKey: boolean; source: string }>;
+  }> => {
     const response = await client.get('/settings/ai');
     return response.data;
   },
-  
-  setAISettings: async (settings: any) => {
+
+  setAISettings: async (settings: {
+    provider?: 'anthropic_haiku' | 'gemini_flash';
+    model?: string;
+    url?: string;
+    temperature?: number;
+    contextLimit?: number;
+    maxTokens?: number;
+    enabled?: boolean;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }) => {
     const response = await client.post('/settings/ai', settings);
     return response.data;
   },
-  
+
   resetAISettings: async () => {
     const response = await client.delete('/settings/ai');
     return response.data;
@@ -406,8 +534,13 @@ export const api = {
     const response = await client.post('/settings/ai/seed');
     return response.data;
   },
-  
-  testAIConnection: async (data: { url: string, provider: string, model: string }) => {
+
+  testAIConnection: async (data: {
+    provider: 'anthropic_haiku' | 'gemini_flash';
+    model: string;
+    apiKey?: string;
+    url?: string;
+  }) => {
     const response = await client.post('/settings/ai/test', data);
     return response.data;
   },

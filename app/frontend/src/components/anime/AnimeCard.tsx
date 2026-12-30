@@ -12,7 +12,7 @@ interface AnimeCardProps {
   onDelete?: (id: number) => void;
 }
 
-export const AnimeCard: React.FC<AnimeCardProps> = ({
+export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
   anime,
   viewMode = 'card',
   onViewDetails,
@@ -63,14 +63,15 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
   // --- GRID CARD VIEW ---
   if (viewMode === 'card') {
     return (
-      <div className="flex flex-col bg-[var(--bg-card)] border border-[var(--border-light)] rounded-xl overflow-hidden card-scale-hover group relative h-full maple-list-enter maple-interactive">
+      <div className="flex flex-col bg-[var(--bg-card)] border border-[var(--border-light)] rounded-xl overflow-hidden card-scale-hover group relative h-full maple-list-enter maple-interactive maple-card-virt">
         {/* Cover Image */}
         <div className="aspect-[3/4] w-full bg-slate-900 overflow-hidden relative select-none">
           <img
             src={anime.cover_image || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?q=80&w=300&auto=format&fit=crop'}
             alt={anime.title}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04] filter brightness-[0.9] group-hover:brightness-100"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04] filter brightness-[0.92] group-hover:brightness-100"
             loading="lazy"
+            decoding="async"
           />
 
           {/* Gradient overlay */}
@@ -79,12 +80,15 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
           {/* Badges on top */}
           <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 z-10">
             {anime.status && (
-              <span className="text-[9px] font-bold px-1.5 py-0.5 bg-black/60 backdrop-blur-md rounded border border-white/5 text-[var(--text-muted)]">
+              <span className="text-[9px] font-bold px-2 py-0.5 bg-slate-950/92 rounded border border-white/10 text-slate-200 shadow-sm">
                 {anime.status_label_es || getStatusLabel(anime.status)}
               </span>
             )}
             {anime.watch_status && (
-              <Badge variant={getUserStatusVariant(anime.watch_status)}>
+              <Badge
+                variant={getUserStatusVariant(anime.watch_status)}
+                className="bg-slate-950/94 shadow-sm"
+              >
                 {getUserStatusLabel(anime.watch_status)}
               </Badge>
             )}
@@ -92,14 +96,14 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
 
           {/* Score Badge */}
           {anime.score && (
-            <div className="absolute top-2.5 right-2.5 flex items-center space-x-0.5 px-1.5 py-0.5 bg-slate-950/70 backdrop-blur-md rounded text-[10px] font-extrabold text-amber-400 border border-amber-500/10 z-10">
+            <div className="absolute top-2.5 right-2.5 flex items-center space-x-0.5 px-1.5 py-0.5 bg-slate-950/88 rounded text-[10px] font-extrabold text-amber-400 border border-amber-500/15 z-10">
               <Star className="h-3 w-3 fill-amber-400 mr-0.5" />
               <span>{anime.score.toFixed(1)}</span>
             </div>
           )}
 
           {/* Play/Detail hover overlays (Plex/Netflix style) */}
-          <div className="absolute inset-0 flex items-center justify-center space-x-2 bg-slate-950/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 backdrop-blur-[2px] z-20">
+          <div className="absolute inset-0 flex items-center justify-center space-x-2 bg-slate-950/55 opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-20">
             <button
               onClick={() => onViewDetails(anime.id)}
               className="p-2.5 bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] rounded-full text-white shadow-md transition-transform duration-200 hover:scale-105 cursor-pointer"
@@ -303,4 +307,5 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
       </div>
     </div>
   );
-};
+});
+AnimeCard.displayName = 'AnimeCard';
