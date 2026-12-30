@@ -1,0 +1,684 @@
+use reqwest::Client;
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::env;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use url::Url;
+
+use crate::db::Database;
+use crate::settings::load_settings;
+use crate::validators::validate_local_service_url;
+
+static LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone)]
+pub struct EffectiveTranslationSettings {
+    pub enabled: bool,
+    pub auto_start: bool,
+    pub provider: String,
+    pub url: String,
+    pub api_key: String,
+    pub target_language: String,
+    pub timeout_ms: u64,
+    pub cache_enabled: bool,
+    pub translate_synopsis: bool,
+    pub translate_genres: bool,
+    pub translate_statuses: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranslationResult {
+    pub text: String,
+    pub translated: bool,
+    pub provider: String,
+    pub cached: bool,
+    pub status: String,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn normalize_text_key(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut prev_underscore = false;
+    for ch in value.to_lowercase().chars() {
+        let mapped = match ch {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '_',
+        };
+        if mapped == '_' {
+            if !prev_underscore && !out.is_empty() {
+                out.push('_');
+                prev_underscore = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_underscore = false;
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+pub fn source_hash(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub fn get_libretranslate_api_base_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    let base = if trimmed.is_empty() {
+        "http://localhost:5001"
+    } else {
+        trimmed
+    };
+    if let Ok(mut parsed) = Url::parse(base) {
+        if parsed.host_str() == Some("localhost") {
+            let _ = parsed.set_host(Some("127.0.0.1"));
+        }
+        return parsed.to_string().trim_end_matches('/').to_string();
+    }
+    base.to_string()
+}
+
+pub fn is_probably_spanish(text: &str) -> bool {
+    let normalized = format!(" {} ", text.to_lowercase());
+    const SIGNALS: &[&str] = &[
+        " el ", " la ", " los ", " las ", " una ", " uno ", " que ", " para ", " con ", " por ",
+        " despues ", " mientras ", " joven ", " vida ", " mundo ", " serie ", " capitulos ",
+        "ñ", "á", "é", "í", "ó", "ú", "¿", "¡",
+    ];
+    SIGNALS.iter().any(|s| normalized.contains(s))
+}
+
+pub fn translate_genre_label(genre: &str) -> String {
+    match normalize_text_key(genre).as_str() {
+        "action" => "Accion".to_string(),
+        "adventure" => "Aventura".to_string(),
+        "comedy" => "Comedia".to_string(),
+        "drama" => "Drama".to_string(),
+        "ecchi" => "Ecchi".to_string(),
+        "fantasy" => "Fantasia".to_string(),
+        "horror" => "Terror".to_string(),
+        "mahou_shoujo" => "Chicas magicas".to_string(),
+        "mecha" => "Mecha".to_string(),
+        "music" => "Musica".to_string(),
+        "mystery" => "Misterio".to_string(),
+        "psychological" => "Psicologico".to_string(),
+        "romance" => "Romance".to_string(),
+        "sci_fi" => "Ciencia ficcion".to_string(),
+        "slice_of_life" => "Vida cotidiana".to_string(),
+        "sports" => "Deportes".to_string(),
+        "supernatural" => "Sobrenatural".to_string(),
+        "thriller" => "Suspenso".to_string(),
+        "award_winning" => "Premiada".to_string(),
+        "boys_love" => "Boys love".to_string(),
+        "girls_love" => "Girls love".to_string(),
+        "gourmet" => "Gastronomia".to_string(),
+        "suspense" => "Suspenso".to_string(),
+        "hentai" => "Hentai".to_string(),
+        "erotica" => "Erotica".to_string(),
+        _ => genre.to_string(),
+    }
+}
+
+pub fn translate_status_label(status: &str) -> String {
+    match normalize_text_key(status).as_str() {
+        "finished" | "completed" => "Finalizado".to_string(),
+        "airing" | "releasing" => "En emision".to_string(),
+        "upcoming" | "not_yet_released" => "Proximamente".to_string(),
+        "cancelled" => "Cancelado".to_string(),
+        "unknown" => "Desconocido".to_string(),
+        "watching" => "Viendo".to_string(),
+        "plan_to_watch" => "Pendiente".to_string(),
+        "dropped" => "Abandonado".to_string(),
+        _ => status.to_string(),
+    }
+}
+
+pub fn translate_type_label(anime_type: &str) -> String {
+    match normalize_text_key(anime_type).as_str() {
+        "tv" => "TV".to_string(),
+        "movie" => "Pelicula".to_string(),
+        "ova" => "OVA".to_string(),
+        "ona" => "ONA".to_string(),
+        "special" => "Especial".to_string(),
+        "unknown" => "Desconocido".to_string(),
+        _ => anime_type.to_string(),
+    }
+}
+
+pub fn get_anime_entity_key(anime: &Value) -> String {
+    if let Some(id) = anime.get("id").and_then(Value::as_i64).filter(|&i| i > 0) {
+        return format!("local:{id}");
+    }
+    if let (Some(src), Some(ext)) = (
+        anime.get("source").and_then(Value::as_str),
+        anime.get("external_id").and_then(Value::as_i64),
+    ) {
+        return format!("{}:{ext}", src.to_lowercase());
+    }
+    let raw_title = anime
+        .get("title")
+        .or_else(|| anime.get("title_romaji"))
+        .or_else(|| anime.get("title_english"))
+        .and_then(Value::as_str)
+        .unwrap_or("anime");
+    let year = anime
+        .get("year")
+        .and_then(Value::as_i64)
+        .map(|y| y.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("external:{}:{year}", normalize_text_key(raw_title))
+}
+
+pub fn get_effective_translation_settings(db_dir: &Path) -> EffectiveTranslationSettings {
+    let stored = load_settings(db_dir).translation;
+    let enabled = match env::var("LIBRETRANSLATE_ENABLED").as_deref() {
+        Ok("false") => false,
+        Ok("true") => true,
+        _ => stored.enabled,
+    };
+    let configured_url = env::var("LIBRETRANSLATE_URL").unwrap_or(stored.url);
+    let validated = validate_local_service_url(&configured_url);
+    let url = if validated.valid {
+        validated.url
+    } else {
+        "http://localhost:5001".to_string()
+    };
+    let api_key = env::var("LIBRETRANSLATE_API_KEY").unwrap_or(stored.api_key);
+    let timeout_ms = env::var("LIBRETRANSLATE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| stored.timeout_ms.clamp(3000, 15000));
+
+    EffectiveTranslationSettings {
+        enabled,
+        auto_start: stored.auto_start,
+        provider: "libretranslate".to_string(),
+        url,
+        api_key,
+        target_language: "es".to_string(),
+        timeout_ms,
+        cache_enabled: stored.cache_enabled,
+        translate_synopsis: stored.translate_synopsis,
+        translate_genres: stored.translate_genres,
+        translate_statuses: stored.translate_statuses,
+    }
+}
+
+async fn read_cached_translation(
+    db: &Database,
+    entity_key: String,
+    field: String,
+    target_language: String,
+    hash: String,
+) -> Option<String> {
+    db.run(move |conn| {
+        let row: Option<String> = conn
+            .query_row(
+                "SELECT translated_text FROM anime_translations
+                 WHERE entity_key = ?1 AND field = ?2 AND target_language = ?3
+                   AND source_hash = ?4 AND status = 'translated'
+                 LIMIT 1",
+                params![entity_key, field, target_language, hash],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(row)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn write_cached_translation(
+    db: &Database,
+    anime_id: Option<i64>,
+    entity_key: String,
+    field: String,
+    target_language: String,
+    hash: String,
+    source_text: String,
+    translated_text: String,
+    provider: String,
+) {
+    let _ = db
+        .run(move |conn| {
+            let local_anime_id: Option<i64> = match anime_id.filter(|&id| id > 0) {
+                Some(id) => conn
+                    .query_row("SELECT id FROM anime WHERE id = ?1 LIMIT 1", params![id], |r| r.get(0))
+                    .optional()?,
+                None => None,
+            };
+            conn.execute(
+                "INSERT INTO anime_translations (
+                    anime_id, entity_key, field, source_language, target_language,
+                    source_hash, source_text, translated_text, provider, status, updated_at
+                 ) VALUES (?1, ?2, ?3, 'auto', ?4, ?5, ?6, ?7, ?8, 'translated', CURRENT_TIMESTAMP)
+                 ON CONFLICT(entity_key, field, target_language, source_hash)
+                 DO UPDATE SET
+                   translated_text = excluded.translated_text,
+                   provider = excluded.provider,
+                   status = 'translated',
+                   error_message = NULL,
+                   updated_at = CURRENT_TIMESTAMP",
+                params![
+                    local_anime_id,
+                    entity_key,
+                    field,
+                    target_language,
+                    hash,
+                    source_text,
+                    translated_text,
+                    provider
+                ],
+            )?;
+            Ok(())
+        })
+        .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn translate_text_for_anime(
+    db: &Database,
+    no_redirect_client: &Client,
+    settings: &EffectiveTranslationSettings,
+    anime_id: Option<i64>,
+    entity_key: &str,
+    field: &str,
+    raw_text: Option<&str>,
+) -> TranslationResult {
+    let text = raw_text.unwrap_or("").trim().to_string();
+    if text.is_empty() {
+        return TranslationResult {
+            text: String::new(),
+            translated: false,
+            provider: settings.provider.clone(),
+            cached: false,
+            status: "empty".to_string(),
+        };
+    }
+    if !settings.enabled || (field == "synopsis" && !settings.translate_synopsis) {
+        return TranslationResult {
+            text,
+            translated: false,
+            provider: settings.provider.clone(),
+            cached: false,
+            status: "disabled".to_string(),
+        };
+    }
+    if text.chars().count() < 30 || is_probably_spanish(&text) {
+        return TranslationResult {
+            text,
+            translated: false,
+            provider: settings.provider.clone(),
+            cached: false,
+            status: "spanish_source".to_string(),
+        };
+    }
+
+    let hash = source_hash(&text);
+    if settings.cache_enabled {
+        if let Some(cached) = read_cached_translation(
+            db,
+            entity_key.to_string(),
+            field.to_string(),
+            settings.target_language.clone(),
+            hash.clone(),
+        )
+        .await
+        {
+            return TranslationResult {
+                text: cached,
+                translated: true,
+                provider: settings.provider.clone(),
+                cached: true,
+                status: "cached".to_string(),
+            };
+        }
+    }
+
+    if now_ms() < LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.load(Ordering::Relaxed) {
+        return TranslationResult {
+            text,
+            translated: false,
+            provider: settings.provider.clone(),
+            cached: false,
+            status: "provider_unavailable".to_string(),
+        };
+    }
+
+    let mut payload = json!({
+        "q": text,
+        "source": "auto",
+        "target": settings.target_language,
+        "format": "text"
+    });
+    if !settings.api_key.is_empty() {
+        payload["api_key"] = Value::String(settings.api_key.clone());
+    }
+
+    let endpoint = format!("{}/translate", get_libretranslate_api_base_url(&settings.url));
+    let timeout = Duration::from_millis(settings.timeout_ms.max(5000));
+    match no_redirect_client
+        .post(&endpoint)
+        .timeout(timeout)
+        .header("User-Agent", "MapleVault-Local-Client")
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => {
+            let body: Value = res.json().await.unwrap_or(Value::Null);
+            let translated = body
+                .get("translatedText")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            if translated.is_empty() {
+                return TranslationResult {
+                    text,
+                    translated: false,
+                    provider: settings.provider.clone(),
+                    cached: false,
+                    status: "error".to_string(),
+                };
+            }
+            if settings.cache_enabled {
+                write_cached_translation(
+                    db,
+                    anime_id,
+                    entity_key.to_string(),
+                    field.to_string(),
+                    settings.target_language.clone(),
+                    hash,
+                    text,
+                    translated.clone(),
+                    settings.provider.clone(),
+                )
+                .await;
+            }
+            TranslationResult {
+                text: translated,
+                translated: true,
+                provider: settings.provider.clone(),
+                cached: false,
+                status: "translated".to_string(),
+            }
+        }
+        Ok(_) => {
+            LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
+            TranslationResult {
+                text,
+                translated: false,
+                provider: settings.provider.clone(),
+                cached: false,
+                status: "provider_unavailable".to_string(),
+            }
+        }
+        Err(_err) => {
+            // Back off on both connection failures and timeouts so offline LibreTranslate never stalls UI navigation
+            LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
+            TranslationResult {
+                text,
+                translated: false,
+                provider: settings.provider.clone(),
+                cached: false,
+                status: "provider_unavailable".to_string(),
+            }
+        }
+    }
+}
+
+fn translate_genres_array(anime: &Value, settings: &EffectiveTranslationSettings) -> Vec<Value> {
+    anime
+        .get("genres")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|g| {
+                    let out = if settings.translate_genres {
+                        translate_genre_label(g)
+                    } else {
+                        g.to_string()
+                    };
+                    Value::String(out)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub async fn decorate_anime_with_spanish_translation(
+    db: &Database,
+    no_redirect_client: &Client,
+    settings: &EffectiveTranslationSettings,
+    mut anime: Value,
+) -> Value {
+    let entity_key = get_anime_entity_key(&anime);
+    let anime_id = anime.get("id").and_then(Value::as_i64);
+    let original_synopsis = anime
+        .get("synopsis_original")
+        .or_else(|| anime.get("synopsis"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let tr = translate_text_for_anime(
+        db,
+        no_redirect_client,
+        settings,
+        anime_id,
+        &entity_key,
+        "synopsis",
+        Some(&original_synopsis),
+    )
+    .await;
+
+    let genres_es = translate_genres_array(&anime, settings);
+    let status_label_es = anime.get("status").and_then(Value::as_str).map(|s| {
+        if settings.translate_statuses {
+            translate_status_label(s)
+        } else {
+            s.to_string()
+        }
+    });
+    let type_label_es = anime
+        .get("type")
+        .and_then(Value::as_str)
+        .map(translate_type_label);
+
+    if let Some(obj) = anime.as_object_mut() {
+        let final_synopsis = if tr.text.is_empty() {
+            original_synopsis.clone()
+        } else {
+            tr.text.clone()
+        };
+        if !original_synopsis.is_empty() {
+            obj.insert("synopsis_original".to_string(), Value::String(original_synopsis));
+        }
+        obj.insert("synopsis_es".to_string(), Value::String(final_synopsis.clone()));
+        obj.insert("synopsis".to_string(), Value::String(final_synopsis));
+        obj.insert("genres_es".to_string(), Value::Array(genres_es));
+        if let Some(lbl) = status_label_es {
+            obj.insert("status_label_es".to_string(), Value::String(lbl));
+        }
+        if let Some(tlbl) = type_label_es {
+            obj.insert("type_label_es".to_string(), Value::String(tlbl));
+        }
+        obj.insert(
+            "translation".to_string(),
+            json!({
+                "provider": tr.provider,
+                "synopsisStatus": tr.status,
+                "synopsisTranslated": tr.translated,
+                "synopsisCached": tr.cached
+            }),
+        );
+    }
+    anime
+}
+
+pub async fn decorate_anime_list_with_spanish_translation(
+    db: &Database,
+    no_redirect_client: &Client,
+    db_dir: &Path,
+    rows: Vec<Value>,
+    max_rows_to_translate: usize,
+) -> Vec<Value> {
+    let settings = get_effective_translation_settings(db_dir);
+    let mut out = Vec::with_capacity(rows.len());
+
+    for (idx, mut row) in rows.into_iter().enumerate() {
+        if idx >= max_rows_to_translate {
+            let genres_es = translate_genres_array(&row, &settings);
+            let status_label_es = row.get("status").and_then(Value::as_str).map(|s| {
+                if settings.translate_statuses {
+                    translate_status_label(s)
+                } else {
+                    s.to_string()
+                }
+            });
+            let type_label_es = row
+                .get("type")
+                .and_then(Value::as_str)
+                .map(translate_type_label);
+            if let Some(obj) = row.as_object_mut() {
+                if let Some(syn) = obj
+                    .get("synopsis_original")
+                    .or_else(|| obj.get("synopsis"))
+                    .cloned()
+                {
+                    obj.insert("synopsis_original".to_string(), syn.clone());
+                    obj.entry("synopsis_es").or_insert(syn);
+                }
+                obj.insert("genres_es".to_string(), Value::Array(genres_es));
+                if let Some(lbl) = status_label_es {
+                    obj.insert("status_label_es".to_string(), Value::String(lbl));
+                }
+                if let Some(tlbl) = type_label_es {
+                    obj.insert("type_label_es".to_string(), Value::String(tlbl));
+                }
+                obj.insert(
+                    "translation".to_string(),
+                    json!({
+                        "provider": settings.provider,
+                        "synopsisStatus": "deferred",
+                        "synopsisTranslated": false,
+                        "synopsisCached": false
+                    }),
+                );
+            }
+            out.push(row);
+        } else {
+            out.push(
+                decorate_anime_with_spanish_translation(db, no_redirect_client, &settings, row)
+                    .await,
+            );
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn label_maps_and_spanish_heuristic_match_node() {
+        assert_eq!(translate_genre_label("Sci-Fi"), "Ciencia ficcion");
+        assert_eq!(translate_genre_label("Slice of Life"), "Vida cotidiana");
+        assert_eq!(translate_genre_label("Mystery"), "Misterio");
+        assert_eq!(translate_status_label("airing"), "En emision");
+        assert_eq!(translate_status_label("plan_to_watch"), "Pendiente");
+        assert_eq!(translate_type_label("movie"), "Pelicula");
+        assert!(is_probably_spanish("Una joven maga viaja por el mundo con sus amigos."));
+        assert!(!is_probably_spanish("An elf mage travels northward after defeating the Demon King."));
+    }
+
+    #[tokio::test]
+    async fn cache_hit_and_deferred_decoration_work() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("database.sqlite")).unwrap();
+        db.init_schema().await.unwrap();
+        let client = Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+
+        let text = "An elf mage travels northward after defeating the Demon King with her party.";
+        let hash = source_hash(text);
+        write_cached_translation(
+            &db,
+            None,
+            "manga:mangadex:abc".to_string(),
+            "synopsis".to_string(),
+            "es".to_string(),
+            hash,
+            text.to_string(),
+            "Una maga elfa viaja al norte.".to_string(),
+            "libretranslate".to_string(),
+        )
+        .await;
+
+        let settings = EffectiveTranslationSettings {
+            enabled: true,
+            auto_start: false,
+            provider: "libretranslate".to_string(),
+            url: "http://127.0.0.1:59999".to_string(),
+            api_key: String::new(),
+            target_language: "es".to_string(),
+            timeout_ms: 3000,
+            cache_enabled: true,
+            translate_synopsis: true,
+            translate_genres: true,
+            translate_statuses: true,
+        };
+
+        let hit = translate_text_for_anime(
+            &db,
+            &client,
+            &settings,
+            None,
+            "manga:mangadex:abc",
+            "synopsis",
+            Some(text),
+        )
+        .await;
+        assert_eq!(hit.status, "cached");
+        assert!(hit.translated);
+        assert!(hit.cached);
+        assert_eq!(hit.text, "Una maga elfa viaja al norte.");
+
+        let deferred = decorate_anime_list_with_spanish_translation(
+            &db,
+            &client,
+            dir.path(),
+            vec![json!({ "id": 1, "title": "Frieren", "genres": ["Adventure"], "status": "finished", "type": "tv", "synopsis": "abc" })],
+            0,
+        )
+        .await;
+        assert_eq!(deferred[0]["genres_es"][0], "Aventura");
+        assert_eq!(deferred[0]["status_label_es"], "Finalizado");
+        assert_eq!(deferred[0]["type_label_es"], "TV");
+        assert_eq!(deferred[0]["translation"]["synopsisStatus"], "deferred");
+    }
+}

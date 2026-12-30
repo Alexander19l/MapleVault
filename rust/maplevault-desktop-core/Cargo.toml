@@ -1,0 +1,22 @@
+[package]
+name = "maplevault-desktop-core"
+version = "0.1.0"
+edition = "2021"
+description = "Platform-independent desktop core for MapleVault Tauri v2 shell (IPC contracts, S8 path guard, embedded Axum backend, player state, electronAPI bridge)"
+
+[dependencies]
+axum = "0.7"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+maplevault-backend = { path = "../maplevault-backend" }
+maplevault-player-poc = { path = "../maplevault-player-poc" }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+url = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -56,3 +56,10 @@ tmp-ui-validation/
 # temporales, no son contenido del proyecto.
 .claude/worktrees/
 .claude/settings.local.json
+
+# Rust build artifacts
+/rust/target/
+/rust/maplevault-tauri/target/
+/dist-linux/
+*.rpm
+.directory

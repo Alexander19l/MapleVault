@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "maplevault-backend",
+    "maplevault-player-poc",
+    "maplevault-desktop-core",
+    "maplevault-mcp",
+]
+exclude = [
+    "maplevault-tauri",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 1

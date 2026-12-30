@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MapleVault",
+  "version": "1.0.27",
+  "identifier": "com.maplevault.desktop",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../../app/frontend run dev -- --host 127.0.0.1",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm --prefix ../../app/frontend run build",
+    "frontendDist": "../../app/frontend/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: http:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* https://graphql.anilist.co https://animeav1.com; frame-src http: https:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../../app/desktop/assets/icon.png",
+      "../../app/desktop/assets/icon.ico"
+    ],
+    "resources": [
+      "resources/player.html",
+      "resources/player-renderer.js"
+    ]
+  }
+}
