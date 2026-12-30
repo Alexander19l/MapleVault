@@ -11,6 +11,7 @@ pub mod scraping;
 pub mod security;
 pub mod settings;
 pub mod translation;
+pub mod translation_runtime;
 pub mod validators;
 
 use axum::{extract::DefaultBodyLimit, middleware, Router};
@@ -51,6 +52,7 @@ pub struct AppState {
     pub scraping_jobs: ScrapingJobTracker,
     pub manga_providers: MangaProviderState,
     pub external_episodes: ExternalEpisodeState,
+    pub translation_runtime: crate::translation_runtime::TranslationRuntimeManager,
 }
 
 impl AppState {
@@ -82,6 +84,7 @@ impl AppState {
             scraping_jobs: ScrapingJobTracker::new(),
             manga_providers: MangaProviderState::default(),
             external_episodes: ExternalEpisodeState::default(),
+            translation_runtime: crate::translation_runtime::TranslationRuntimeManager::new(),
         }
     }
 

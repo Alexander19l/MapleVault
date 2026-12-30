@@ -1,5 +1,4 @@
 use chrono::Utc;
-use reqwest::Client;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -7,7 +6,6 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use crate::chatbot::secret_store;
 use crate::db::{Database, DbError};
@@ -577,93 +575,6 @@ pub fn get_ai_connectivity_endpoint(base_url: &str, provider: Option<&str>, mode
             format!("{base}/v1beta/models/{m}")
         }
     }
-}
-
-// =========================================================================
-// LibreTranslate Runtime Status (Non-blocking, degraded gracefully)
-// =========================================================================
-
-pub async fn check_libretranslate_status(db_dir: &Path, client: &Client) -> Value {
-    let app_settings = load_settings(db_dir);
-    let url = app_settings.translation.url.trim_end_matches('/').to_string();
-    if !app_settings.translation.enabled {
-        return json!({
-            "state": "disabled",
-            "url": url
-        });
-    }
-
-    let install_hint = "LibreTranslate no esta instalado, no esta disponible o no tiene el modelo hacia espanol. Puedes instalar el componente opcional y el modelo translate-en_es desde Ajustes > Traduccion de metadata.";
-
-    let probe_url = format!("{url}/languages");
-    let res = match client
-        .get(&probe_url)
-        .timeout(Duration::from_millis(700))
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(err) => {
-            return json!({
-                "state": "unavailable",
-                "url": url,
-                "lastError": err.to_string(),
-                "installHint": install_hint
-            });
-        }
-    };
-
-    if !res.status().is_success() {
-        return json!({
-            "state": "unavailable",
-            "url": url,
-            "lastError": format!("LibreTranslate respondio con estado {}", res.status().as_u16()),
-            "installHint": install_hint
-        });
-    }
-
-    let data: Value = res.json().await.unwrap_or(Value::Null);
-    let languages = if let Some(arr) = data.as_array() {
-        arr.clone()
-    } else if let Some(arr) = data.get("languages").and_then(Value::as_array) {
-        arr.clone()
-    } else {
-        Vec::new()
-    };
-
-    let supports_es = languages.iter().any(|lang| {
-        lang.get("targets")
-            .and_then(Value::as_array)
-            .map(|targets| targets.iter().any(|t| t.as_str() == Some("es")))
-            .unwrap_or(false)
-    });
-
-    if !supports_es {
-        return json!({
-            "state": "unavailable",
-            "url": url,
-            "lastError": "LibreTranslate esta activo, pero no tiene instalado un modelo hacia \"es\"",
-            "installHint": install_hint
-        });
-    }
-
-    json!({
-        "state": "already_running",
-        "url": url
-    })
-}
-
-pub fn translation_install_status() -> Value {
-    json!({
-        "state": "idle"
-    })
-}
-
-pub fn start_translation_install_non_windows() -> Value {
-    json!({
-        "state": "unsupported",
-        "message": "La instalacion automatica de LibreTranslate esta disponible actualmente en Windows."
-    })
 }
 
 // =========================================================================

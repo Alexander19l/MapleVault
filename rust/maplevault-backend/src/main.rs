@@ -44,6 +44,11 @@ async fn main() {
     maplevault_backend::backup::spawn_periodic_backups(db.clone());
 
     let state = AppState::new(db, instance_id, api_token, proxy_secret);
+    state.translation_runtime.maybe_autostart_background(
+        state.db.db_dir.clone(),
+        state.no_redirect_http_client.clone(),
+    );
+    let translation_runtime = state.translation_runtime.clone();
     let app = build_app(state);
 
     let addr: SocketAddr = format!("{host}:{port}")
@@ -59,8 +64,36 @@ async fn main() {
     };
 
     println!("Servidor de MapleVault (Rust POC) corriendo en http://{addr}");
-    if let Err(err) = axum::serve(listener, app).await {
+    let serve_result = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+    translation_runtime.shutdown().await;
+    if let Err(err) = serve_result {
         eprintln!("Error en servidor HTTP: {err}");
         std::process::exit(1);
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
     }
 }

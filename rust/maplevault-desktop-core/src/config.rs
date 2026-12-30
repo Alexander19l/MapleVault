@@ -86,6 +86,7 @@ pub struct DesktopApiConfig {
 pub struct EmbeddedBackendHandle {
     pub config: DesktopApiConfig,
     pub db_path: PathBuf,
+    translation_runtime: maplevault_backend::translation_runtime::TranslationRuntimeManager,
     shutdown_tx: Option<oneshot::Sender<()>>,
     server_task: Option<JoinHandle<()>>,
 }
@@ -98,6 +99,7 @@ impl EmbeddedBackendHandle {
         if let Some(task) = self.server_task.take() {
             let _ = task.await;
         }
+        self.translation_runtime.shutdown().await;
     }
 }
 
@@ -135,6 +137,11 @@ pub async fn start_embedded_backend(
         .port();
 
     let state = AppState::new(db, instance_id.clone(), token.clone(), proxy_secret);
+    state.translation_runtime.maybe_autostart_background(
+        state.db.db_dir.clone(),
+        state.no_redirect_http_client.clone(),
+    );
+    let translation_runtime = state.translation_runtime.clone();
     let app = build_app(state);
 
     let (tx, rx) = oneshot::channel::<()>();
@@ -154,6 +161,7 @@ pub async fn start_embedded_backend(
             port: actual_port,
         },
         db_path,
+        translation_runtime,
         shutdown_tx: Some(tx),
         server_task: Some(server_task),
     })

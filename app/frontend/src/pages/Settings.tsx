@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { api } from '../services/api';
+import { api, invalidateApiCache } from '../services/api';
 import { showConfirm } from '../utils/dialog';
 import { notifications } from '../utils/notify';
 import type { ChatActionHistoryItem, DatabaseBackup, ScrapingJobStatus, SourceCandidatesOverview } from '../types';
@@ -199,6 +199,9 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
     try {
       const status = await api.getTranslationStatus();
       setTranslationStatus(status);
+      if (status?.state === 'running' || status?.state === 'already_running') {
+        invalidateApiCache();
+      }
     } catch (_) {
       setTranslationStatus(null);
     }
@@ -209,6 +212,7 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
       const status = await api.getTranslationInstallStatus();
       setTranslationInstallStatus(status);
       if (status.state === 'success') {
+        invalidateApiCache();
         await loadTranslationStatus();
       }
     } catch (_) {
@@ -257,6 +261,21 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
 
     return () => window.clearInterval(intervalId);
   }, [loadTranslationInstallStatus, translationInstallStatus.state]);
+
+  useEffect(() => {
+    if (translationStatus?.state !== 'starting') return;
+
+    let ticks = 0;
+    const intervalId = window.setInterval(() => {
+      ticks += 1;
+      void loadTranslationStatus();
+      if (ticks >= 20) {
+        window.clearInterval(intervalId);
+      }
+    }, 1500);
+
+    return () => window.clearInterval(intervalId);
+  }, [loadTranslationStatus, translationStatus?.state]);
 
   const handleClearCatalog = async () => {
     try {
@@ -933,7 +952,7 @@ export const Settings: React.FC<SettingsProps> = ({ onRefreshData }) => {
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-200">Componente local opcional</p>
                 <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                  Instala LibreTranslate y el modelo inglés-español en tu perfil de Windows. No forma parte del instalador base por su tamaño.
+                  Instala LibreTranslate y el modelo inglés-español en tu equipo (carpeta de datos local de MapleVault). No forma parte del instalador base por su tamaño.
                 </p>
               </div>
               <button

@@ -15,6 +15,10 @@ use crate::validators::validate_local_service_url;
 
 static LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
+pub fn reset_libretranslate_backoff() {
+    LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(0, Ordering::Relaxed);
+}
+
 #[derive(Debug, Clone)]
 pub struct EffectiveTranslationSettings {
     pub enabled: bool,
@@ -96,13 +100,44 @@ pub fn get_libretranslate_api_base_url(url: &str) -> String {
 }
 
 pub fn is_probably_spanish(text: &str) -> bool {
-    let normalized = format!(" {} ", text.to_lowercase());
-    const SIGNALS: &[&str] = &[
+    let lower = text.to_lowercase();
+    let mut padded = String::with_capacity(lower.len() + 2);
+    padded.push(' ');
+    for ch in lower.chars() {
+        if ch.is_alphanumeric() {
+            padded.push(ch);
+        } else {
+            padded.push(' ');
+        }
+    }
+    padded.push(' ');
+
+    const SPANISH_WORDS: &[&str] = &[
         " el ", " la ", " los ", " las ", " una ", " uno ", " que ", " para ", " con ", " por ",
-        " despues ", " mientras ", " joven ", " vida ", " mundo ", " serie ", " capitulos ",
-        "ñ", "á", "é", "í", "ó", "ú", "¿", "¡",
+        " del ", " sus ", " pero ", " como ", " sobre ", " cuando ", " donde ", " mientras ",
+        " despues ", " después ", " historia ", " joven ", " vida ", " mundo ", " serie ",
+        " capitulos ", " capítulos ",
     ];
-    SIGNALS.iter().any(|s| normalized.contains(s))
+    const ENGLISH_WORDS: &[&str] = &[
+        " the ", " and ", " that ", " with ", " from ", " his ", " her ", " their ", " which ",
+        " into ", " about ", " after ", " before ", " while ", " however ", " although ",
+        " because ", " through ", " becomes ", " world ",
+    ];
+
+    let mut spanish_score: usize = SPANISH_WORDS.iter().filter(|w| padded.contains(*w)).count();
+    if lower.contains('¿') || lower.contains('¡') {
+        spanish_score += 1;
+    }
+    if lower.contains('ñ') {
+        spanish_score += 1;
+    }
+    if ['á', 'é', 'í', 'ó', 'ú'].iter().any(|c| lower.contains(*c)) {
+        spanish_score += 1;
+    }
+
+    let english_score: usize = ENGLISH_WORDS.iter().filter(|w| padded.contains(*w)).count();
+
+    spanish_score >= 2 && spanish_score > english_score
 }
 
 pub fn translate_genre_label(genre: &str) -> String {
@@ -365,84 +400,96 @@ pub async fn translate_text_for_anime(
         };
     }
 
-    let mut payload = json!({
-        "q": text,
-        "source": "auto",
-        "target": settings.target_language,
-        "format": "text"
-    });
-    if !settings.api_key.is_empty() {
-        payload["api_key"] = Value::String(settings.api_key.clone());
-    }
-
     let endpoint = format!("{}/translate", get_libretranslate_api_base_url(&settings.url));
-    let timeout = Duration::from_millis(settings.timeout_ms.max(5000));
-    match no_redirect_client
-        .post(&endpoint)
-        .timeout(timeout)
-        .header("User-Agent", "MapleVault-Local-Client")
-        .json(&payload)
-        .send()
-        .await
-    {
-        Ok(res) if res.status().is_success() => {
-            let body: Value = res.json().await.unwrap_or(Value::Null);
-            let translated = body
-                .get("translatedText")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("")
-                .to_string();
-            if translated.is_empty() {
+    let timeout = Duration::from_millis(settings.timeout_ms.max(8000));
+
+    let mut source_lang = "auto";
+    let mut attempt = 0u8;
+    loop {
+        let mut payload = json!({
+            "q": text,
+            "source": source_lang,
+            "target": settings.target_language,
+            "format": "text"
+        });
+        if !settings.api_key.is_empty() {
+            payload["api_key"] = Value::String(settings.api_key.clone());
+        }
+
+        match no_redirect_client
+            .post(&endpoint)
+            .timeout(timeout)
+            .header("User-Agent", "MapleVault-Local-Client")
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(res) if res.status().is_success() => {
+                let body: Value = res.json().await.unwrap_or(Value::Null);
+                let translated = body
+                    .get("translatedText")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                if translated.is_empty() {
+                    return TranslationResult {
+                        text,
+                        translated: false,
+                        provider: settings.provider.clone(),
+                        cached: false,
+                        status: "error".to_string(),
+                    };
+                }
+                reset_libretranslate_backoff();
+                if settings.cache_enabled {
+                    write_cached_translation(
+                        db,
+                        anime_id,
+                        entity_key.to_string(),
+                        field.to_string(),
+                        settings.target_language.clone(),
+                        hash,
+                        text,
+                        translated.clone(),
+                        settings.provider.clone(),
+                    )
+                    .await;
+                }
+                return TranslationResult {
+                    text: translated,
+                    translated: true,
+                    provider: settings.provider.clone(),
+                    cached: false,
+                    status: "translated".to_string(),
+                };
+            }
+            Ok(res) if res.status() == reqwest::StatusCode::BAD_REQUEST && attempt == 0 => {
+                // With --load-only en,es, langdetect may misclassify Japanese romaji names as an unloaded language.
+                source_lang = "en";
+                attempt += 1;
+                continue;
+            }
+            Ok(_) => {
+                LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
                 return TranslationResult {
                     text,
                     translated: false,
                     provider: settings.provider.clone(),
                     cached: false,
-                    status: "error".to_string(),
+                    status: "provider_unavailable".to_string(),
                 };
             }
-            if settings.cache_enabled {
-                write_cached_translation(
-                    db,
-                    anime_id,
-                    entity_key.to_string(),
-                    field.to_string(),
-                    settings.target_language.clone(),
-                    hash,
+            Err(_err) => {
+                // Back off on both connection failures and timeouts so offline LibreTranslate never stalls UI navigation
+                LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
+                return TranslationResult {
                     text,
-                    translated.clone(),
-                    settings.provider.clone(),
-                )
-                .await;
-            }
-            TranslationResult {
-                text: translated,
-                translated: true,
-                provider: settings.provider.clone(),
-                cached: false,
-                status: "translated".to_string(),
-            }
-        }
-        Ok(_) => {
-            LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
-            TranslationResult {
-                text,
-                translated: false,
-                provider: settings.provider.clone(),
-                cached: false,
-                status: "provider_unavailable".to_string(),
-            }
-        }
-        Err(_err) => {
-            // Back off on both connection failures and timeouts so offline LibreTranslate never stalls UI navigation
-            LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.store(now_ms() + 60_000, Ordering::Relaxed);
-            TranslationResult {
-                text,
-                translated: false,
-                provider: settings.provider.clone(),
-                cached: false,
-                status: "provider_unavailable".to_string(),
+                    translated: false,
+                    provider: settings.provider.clone(),
+                    cached: false,
+                    status: "provider_unavailable".to_string(),
+                };
             }
         }
     }
@@ -614,7 +661,105 @@ mod tests {
         assert_eq!(translate_status_label("plan_to_watch"), "Pendiente");
         assert_eq!(translate_type_label("movie"), "Pelicula");
         assert!(is_probably_spanish("Una joven maga viaja por el mundo con sus amigos."));
+        assert!(is_probably_spanish("Después de derrotar al rey demonio, la protagonista busca un nuevo hogar."));
         assert!(!is_probably_spanish("An elf mage travels northward after defeating the Demon King."));
+        assert!(!is_probably_spanish("A young barista opens a cozy café with his fiancé after discovering a cliché map to El Dorado."));
+        assert!(!is_probably_spanish("Ash leaves home to catch every Pokémon and challenge the league champion."));
+    }
+
+    #[tokio::test]
+    async fn retries_with_en_on_400_and_caches_result() {
+        use axum::{routing::post, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        use std::sync::Arc;
+
+        reset_libretranslate_backoff();
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_clone = calls.clone();
+        let app = Router::new().route(
+            "/translate",
+            post(move |Json(payload): Json<Value>| {
+                let calls_inner = calls_clone.clone();
+                async move {
+                    calls_inner.fetch_add(1, AtomicOrdering::SeqCst);
+                    if payload.get("source").and_then(Value::as_str) == Some("auto") {
+                        (
+                            reqwest::StatusCode::BAD_REQUEST,
+                            Json(json!({ "error": "xx is not supported" })),
+                        )
+                    } else {
+                        (
+                            reqwest::StatusCode::OK,
+                            Json(json!({ "translatedText": "Una historia sobre un mundo antiguo." })),
+                        )
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("database.sqlite")).unwrap();
+        db.init_schema().await.unwrap();
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        let settings = EffectiveTranslationSettings {
+            enabled: true,
+            auto_start: false,
+            provider: "libretranslate".to_string(),
+            url: format!("http://{addr}"),
+            api_key: String::new(),
+            target_language: "es".to_string(),
+            timeout_ms: 3000,
+            cache_enabled: true,
+            translate_synopsis: true,
+            translate_genres: true,
+            translate_statuses: true,
+        };
+
+        let text = "Sousou no Frieren tells a quiet story about an ancient world and her memories.";
+        let first = translate_text_for_anime(
+            &db,
+            &client,
+            &settings,
+            None,
+            "anilist:test-retry",
+            "synopsis",
+            Some(text),
+        )
+        .await;
+        assert_eq!(first.status, "translated");
+        assert!(first.translated);
+        assert!(!first.cached);
+        assert_eq!(first.text, "Una historia sobre un mundo antiguo.");
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+
+        let second = translate_text_for_anime(
+            &db,
+            &client,
+            &settings,
+            None,
+            "anilist:test-retry",
+            "synopsis",
+            Some(text),
+        )
+        .await;
+        assert_eq!(second.status, "cached");
+        assert!(second.translated);
+        assert!(second.cached);
+        assert_eq!(second.text, "Una historia sobre un mundo antiguo.");
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+
+        server.abort();
     }
 
     #[tokio::test]

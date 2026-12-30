@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use crate::chatbot::secret_store;
 use crate::settings::{
-    check_libretranslate_status, default_ai_model, default_ai_url, get_ai_connectivity_endpoint,
-    get_ai_settings, load_settings, normalize_ai_provider, normalize_close_behavior,
-    normalize_theme, normalize_translation_settings, reset_ai_settings, save_settings,
-    seed_initial_memory_and_profile, set_ai_settings, start_translation_install_non_windows,
-    translation_install_status, validate_ai_model, validate_ai_provider_url, AppSettings,
+    default_ai_model, default_ai_url, get_ai_connectivity_endpoint, get_ai_settings,
+    load_settings, normalize_ai_provider, normalize_close_behavior, normalize_theme,
+    normalize_translation_settings, reset_ai_settings, save_settings,
+    seed_initial_memory_and_profile, set_ai_settings, validate_ai_model, validate_ai_provider_url,
+    AppSettings,
 };
+use crate::translation::reset_libretranslate_backoff;
 use crate::validators::{validate_local_service_url, validate_payload_size};
 use crate::AppState;
 
@@ -76,11 +77,24 @@ async fn save_app_settings(State(state): State<AppState>, Json(body): Json<Value
     };
 
     match save_settings(&state.db.db_dir, &next) {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(json!({ "message": "Ajustes guardados con éxito" })),
-        )
-            .into_response(),
+        Ok(()) => {
+            reset_libretranslate_backoff();
+            state.invalidate_caches();
+            state.translation_runtime.reset_failure_flag().await;
+            if !next.translation.enabled {
+                state.translation_runtime.stop().await;
+            } else if next.translation.auto_start {
+                state.translation_runtime.maybe_autostart_background(
+                    state.db.db_dir.clone(),
+                    state.no_redirect_http_client.clone(),
+                );
+            }
+            (
+                StatusCode::OK,
+                Json(json!({ "message": "Ajustes guardados con éxito" })),
+            )
+                .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err })),
@@ -319,14 +333,25 @@ async fn test_ai(State(state): State<AppState>, Json(body): Json<Value>) -> Resp
 }
 
 async fn translation_status(State(state): State<AppState>) -> Response {
-    let status = check_libretranslate_status(&state.db.db_dir, &state.no_redirect_http_client).await;
+    let status = state
+        .translation_runtime
+        .get_status(&state.db.db_dir, &state.no_redirect_http_client)
+        .await;
     (StatusCode::OK, Json(status)).into_response()
 }
 
-async fn install_status() -> Response {
-    (StatusCode::OK, Json(translation_install_status())).into_response()
+async fn install_status(State(state): State<AppState>) -> Response {
+    let status = state.translation_runtime.install_status().await;
+    (StatusCode::OK, Json(status)).into_response()
 }
 
-async fn start_install() -> Response {
-    (StatusCode::OK, Json(start_translation_install_non_windows())).into_response()
+async fn start_install(State(state): State<AppState>) -> Response {
+    let status = state
+        .translation_runtime
+        .start_install(
+            state.db.db_dir.clone(),
+            state.no_redirect_http_client.clone(),
+        )
+        .await;
+    (StatusCode::OK, Json(status)).into_response()
 }

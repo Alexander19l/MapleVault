@@ -65,6 +65,8 @@ const shouldCacheGet = (url: string, config?: { responseType?: string; params?: 
     url.startsWith('/health') ||
     url.startsWith('/chatbot/history') ||
     url.startsWith('/scraping/jobs') ||
+    url.startsWith('/translation') ||
+    url.startsWith('/system/') ||
     url.includes('/page-proxy') ||
     url.includes('/download') ||
     url.endsWith('/pages')
