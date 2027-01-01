@@ -4,8 +4,6 @@
    Paleta: Oscura, sobria, editorial, sin gradientes excesivos
    ===================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
-
 /* =====================================================
    TOKENS — Variables globales del sistema de diseño
    ===================================================== */
@@ -142,12 +140,8 @@
   box-sizing: border-box;
 }
 
-/* Transición global solo para propiedades visuales — no transforms (performance) */
-* {
-  transition-property: color, background-color, border-color, opacity;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
-}
+/* Evita transición global en "*" (penaliza scroll y grids grandes en WebKitGTK).
+   Las transiciones viven solo en controles interactivos explícitos. */
 
 /* =====================================================
    SCROLLBAR — Estilo editorial discreto

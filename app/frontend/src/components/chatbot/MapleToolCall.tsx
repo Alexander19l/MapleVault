@@ -225,7 +225,7 @@ const VisualAnimeCard: React.FC<VisualAnimeCardProps> = ({ anime, index = 0, mod
         <div className={`relative w-full overflow-hidden bg-slate-950 ${isWide ? 'aspect-[3/4] @lg:h-full @lg:min-h-64 @lg:aspect-auto' : 'h-full min-h-40 @sm:h-auto @sm:min-h-0 @sm:aspect-[3/4]'}`}>
           <img src={anime.cover_image} alt={anime.title} className="h-full w-full object-cover" loading="lazy" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-          <span className="absolute left-2 top-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white backdrop-blur">
+          <span className="absolute left-2 top-2 rounded-md bg-black/85 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
             {formatSource(anime)}
           </span>
         </div>

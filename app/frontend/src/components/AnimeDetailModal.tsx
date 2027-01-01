@@ -12,7 +12,7 @@ import {
   MonitorPlay
 } from 'lucide-react';
 import { showConfirm } from '../utils/dialog';
-import { api } from '../services/api';
+import { api, getCachedAnimePreview } from '../services/api';
 import type { Anime } from '../types';
 import { Modal } from './ui/Modal';
 import { AnimeDetailHero } from './anime/AnimeDetailHero';
@@ -56,9 +56,17 @@ const formatRelationType = (relationType?: string) => (
 export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, externalAnime, onClose, onRefresh }) => {
   const [currentAnimeId, setCurrentAnimeId] = useState(animeId || 0);
   const [isExternalView, setIsExternalView] = useState(animeId === null);
-  const [anime, setAnime] = useState<Anime | any | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [anime, setAnime] = useState<Anime | any | null>(() => (
+    animeId !== null ? getCachedAnimePreview(animeId) : (externalAnime ?? null)
+  ));
+  const [loading, setLoading] = useState<boolean>(() => (
+    animeId !== null ? !getCachedAnimePreview(animeId) : !externalAnime
+  ));
+  const [translatingSynopsis, setTranslatingSynopsis] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [embedsError, setEmbedsError] = useState<string | null>(null);
+  const detailRequestId = useRef(0);
+  const autoFallbackAnimeIdRef = useRef<number | null>(null);
 
   // User list states
   const [inList, setInList] = useState(false);
@@ -134,39 +142,72 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
           // Try next active provider
         }
       }
-      setEpisodesError('No se encontraron episodios disponibles en las fuentes activas (AnimeAV1, LatAnime, TioAnime, JKAnime, Gogoanime, Animepahe).');
+      setEpisodesError('No se encontraron episodios disponibles en las fuentes activas (AnimeAV1, MonosChinos, LatAnime, TioAnime, JKAnime, Gogoanime, Animepahe).');
     } finally {
       setAutoSearching(false);
     }
   };
 
+  const applyUserListState = useCallback((data: any) => {
+    if (data?.watch_status) {
+      setInList(true);
+      setWatchStatus(data.watch_status);
+      setFavorite(data.favorite === 1);
+      setUserScore(data.user_score || 0);
+      setEpisodesWatched(data.episodes_watched || 0);
+      setNotes(data.notes || '');
+    } else {
+      setInList(false);
+      setWatchStatus('plan_to_watch');
+      setFavorite(false);
+      setUserScore(0);
+      setEpisodesWatched(0);
+      setNotes('');
+    }
+  }, []);
+
   const loadAnimeDetails = useCallback(async (targetId: number) => {
-    try {
+    const reqId = ++detailRequestId.current;
+    const preview = getCachedAnimePreview(targetId);
+    if (preview) {
+      setAnime(preview);
+      applyUserListState(preview);
+      setLoading(false);
+    } else {
       setLoading(true);
-      const data = await api.getAnimeDetail(targetId);
+    }
+    setTranslatingSynopsis(false);
+
+    try {
+      const data = await api.getAnimeDetail(targetId, { deferTranslation: true });
+      if (reqId !== detailRequestId.current) return;
       setAnime(data);
-      
-      if (data.watch_status) {
-        setInList(true);
-        setWatchStatus(data.watch_status);
-        setFavorite(data.favorite === 1);
-        setUserScore(data.user_score || 0);
-        setEpisodesWatched(data.episodes_watched || 0);
-        setNotes(data.notes || '');
-      } else {
-        setInList(false);
-        setWatchStatus('plan_to_watch');
-        setFavorite(false);
-        setUserScore(0);
-        setEpisodesWatched(0);
-        setNotes('');
+      applyUserListState(data);
+      setLoading(false);
+
+      if (data?.translation?.synopsisStatus === 'pending') {
+        setTranslatingSynopsis(true);
+        api.getAnimeDetail(targetId)
+          .then((translated) => {
+            if (reqId !== detailRequestId.current) return;
+            setAnime(translated);
+          })
+          .catch(() => {
+            // Keep deferred English synopsis silently if translation fails.
+          })
+          .finally(() => {
+            if (reqId === detailRequestId.current) {
+              setTranslatingSynopsis(false);
+            }
+          });
       }
     } catch (err) {
       console.error('Error al cargar detalles de anime:', err);
-    } finally {
-      setLoading(false);
+      if (reqId === detailRequestId.current) {
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [applyUserListState]);
 
   const loadRelations = useCallback(async (targetId: number) => {
     try {
@@ -279,6 +320,24 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
       }
       if (requestId === episodesRequestId.current) {
         const extractedEpisodes = res.episodes || [];
+        if (
+          extractedEpisodes.length === 0 &&
+          provider === 'animeav1' &&
+          autoFallbackAnimeIdRef.current !== currentAnimeId
+        ) {
+          autoFallbackAnimeIdRef.current = currentAnimeId;
+          try {
+            const monoRes = await api.getExternalSourceEpisodes('monoschinos', currentAnimeId);
+            if (requestId === episodesRequestId.current && (monoRes?.episodes || []).length > 0) {
+              setProvider('monoschinos');
+              setEpisodes(monoRes.episodes);
+              setEpisodesError(null);
+              return;
+            }
+          } catch {
+            // Fall through to standard message below.
+          }
+        }
         setEpisodes(extractedEpisodes);
         if (extractedEpisodes.length === 0 && provider === 'animeav1') {
           setEpisodesError(
@@ -290,6 +349,24 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
       }
     } catch (err: any) {
       console.error('Error al cargar episodios:', err);
+      if (
+        requestId === episodesRequestId.current &&
+        provider === 'animeav1' &&
+        autoFallbackAnimeIdRef.current !== currentAnimeId
+      ) {
+        autoFallbackAnimeIdRef.current = currentAnimeId;
+        try {
+          const monoRes = await api.getExternalSourceEpisodes('monoschinos', currentAnimeId);
+          if (requestId === episodesRequestId.current && (monoRes?.episodes || []).length > 0) {
+            setProvider('monoschinos');
+            setEpisodes(monoRes.episodes);
+            setEpisodesError(null);
+            return;
+          }
+        } catch {
+          // Fall through to standard error below.
+        }
+      }
       if (requestId === episodesRequestId.current) {
         setEpisodesError(err.response?.data?.error || `No se pudieron extraer los episodios de ${provider.toUpperCase()}.`);
       }
@@ -319,6 +396,7 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
     setSelectedServer(null);
 
     if (animeId !== null) {
+      autoFallbackAnimeIdRef.current = null;
       setIsExternalView(false);
       setCurrentAnimeId(animeId);
       loadAnimeDetails(animeId);
@@ -348,6 +426,7 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
       setSelectedEpisode(num);
       setEmbeds(null);
       setSelectedServer(null);
+      setEmbedsError(null);
       setLoadingEmbeds(true);
       
       let res;
@@ -369,15 +448,16 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
       setEmbeds(res);
       
       const variants = Object.keys(res || {});
-      if (variants.length > 0) {
-        const variant = variants[0];
-        setSelectedVariant(variant);
-        if (res[variant] && res[variant].length > 0) {
-          setSelectedServer(res[variant][0]);
-        }
+      const firstUsableVariant = variants.find((v) => Array.isArray(res[v]) && res[v].length > 0);
+      if (firstUsableVariant) {
+        setSelectedVariant(firstUsableVariant);
+        setSelectedServer(res[firstUsableVariant][0]);
+      } else {
+        setEmbedsError(`No se encontraron servidores reproducibles en ${getEpisodeProvider(provider).label} para este capítulo.`);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error al cargar enlaces del episodio:', err);
+      setEmbedsError(err.response?.data?.error || `No se pudieron cargar los servidores de ${getEpisodeProvider(provider).label}.`);
     } finally {
       setLoadingEmbeds(false);
     }
@@ -442,9 +522,14 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
       }
     });
 
+    let rafId: number | null = null;
     const reposition = () => {
-      const bounds = readBounds();
-      if (bounds) void playerApi.reposition?.(bounds);
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const bounds = readBounds();
+        if (bounds) void playerApi.reposition?.(bounds);
+      });
     };
     const resizeObserver = new ResizeObserver(reposition);
     resizeObserver.observe(panel!);
@@ -453,6 +538,7 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
 
     return () => {
       cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', reposition);
       window.removeEventListener('scroll', reposition, true);
@@ -718,6 +804,7 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
             <div key="details" className="space-y-8 flex flex-col maple-list-enter">
               <AnimeDetailHero
                 anime={anime}
+                translatingSynopsis={translatingSynopsis}
                 inList={inList}
                 watchStatus={watchStatus}
                 setWatchStatus={setWatchStatus}
@@ -1172,6 +1259,19 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({ animeId, ext
                                 </div>
                               )}
                             </>
+                          ) : embedsError ? (
+                            <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
+                              <MonitorPlay className="h-8 w-8 text-amber-400" />
+                              <p className="text-xs text-[var(--text-muted)]">{embedsError}</p>
+                              <button
+                                type="button"
+                                onClick={() => void handleAutoFindProvider()}
+                                disabled={autoSearching}
+                                className="h-8 rounded-md bg-[var(--accent-primary)] px-3 text-xs font-bold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-60 cursor-pointer"
+                              >
+                                {autoSearching ? 'Buscando...' : 'Buscar en otra fuente'}
+                              </button>
+                            </div>
                           ) : (
                             <div className="text-[var(--text-dim)] text-xs text-center px-4">
                               Selecciona un servidor de arriba para iniciar la reproducción en línea.

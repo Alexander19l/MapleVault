@@ -63,13 +63,13 @@ export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
   // --- GRID CARD VIEW ---
   if (viewMode === 'card') {
     return (
-      <div className="flex flex-col bg-[var(--bg-card)] border border-[var(--border-light)] rounded-xl overflow-hidden card-scale-hover group relative h-full maple-list-enter maple-interactive maple-card-virt">
+      <div className="flex flex-col bg-[var(--bg-card)] border border-[var(--border-light)] hover:border-[var(--accent-primary)]/40 rounded-xl overflow-hidden card-scale-hover group relative h-full maple-interactive maple-card-virt">
         {/* Cover Image */}
         <div className="aspect-[3/4] w-full bg-slate-900 overflow-hidden relative select-none">
           <img
             src={anime.cover_image || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?q=80&w=300&auto=format&fit=crop'}
             alt={anime.title}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04] filter brightness-[0.92] group-hover:brightness-100"
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
             loading="lazy"
             decoding="async"
           />
@@ -181,7 +181,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
   // --- LIST ROW VIEW ---
   if (viewMode === 'list') {
     return (
-      <div className="flex bg-[var(--bg-card)] border border-[var(--border-light)] rounded-xl overflow-hidden p-3.5 space-x-4 hover:border-slate-700/60 maple-list-enter maple-interactive">
+      <div className="flex bg-[var(--bg-card)] border border-[var(--border-light)] rounded-xl overflow-hidden p-3.5 space-x-4 hover:border-slate-700/60 maple-interactive">
         {/* Poster image */}
         <div className="w-20 h-28 rounded-lg bg-slate-900 overflow-hidden shrink-0 relative select-none shadow-md">
           <img
@@ -189,6 +189,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
             alt={anime.title}
             className="h-full w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
           {anime.watch_status === 'watching' && progressPercent > 0 && (
             <div className="absolute bottom-0 left-0 right-0 h-1 bg-slate-850">
@@ -273,7 +274,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
 
   // --- COMPACT TABLE VIEW ---
   return (
-    <div className="flex items-center justify-between p-2.5 bg-slate-900/30 hover:bg-[var(--bg-card)] border border-[var(--border-light)]/40 hover:border-[var(--border-medium)] rounded-lg space-x-3 text-xs maple-list-enter maple-interactive">
+    <div className="flex items-center justify-between p-2.5 bg-slate-900/30 hover:bg-[var(--bg-card)] border border-[var(--border-light)]/40 hover:border-[var(--border-medium)] rounded-lg space-x-3 text-xs maple-interactive">
       <div className="flex items-center space-x-3 min-w-0 flex-1">
         {anime.score && (
           <span className="flex items-center text-amber-400 font-bold w-10 shrink-0">

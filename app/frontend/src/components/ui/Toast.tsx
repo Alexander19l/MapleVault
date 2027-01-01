@@ -49,7 +49,7 @@ const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
 
   return (
     <div
-      className={`flex items-start space-x-3 px-4 py-3 rounded-xl border backdrop-blur-md shadow-2xl text-sm font-medium text-[var(--text-main)] transition-all duration-300 ${
+      className={`flex items-start space-x-3 px-4 py-3 rounded-xl border bg-[#0f131b]/95 shadow-2xl text-sm font-medium text-[var(--text-main)] transition-all duration-300 ${
         styles[toast.type]
       } ${
         visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'

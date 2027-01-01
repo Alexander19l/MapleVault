@@ -2,20 +2,31 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import { Sparkles } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { ToastContainer, useToast } from './components/ui/Toast';
+import { AnimeDetailModal } from './components/AnimeDetailModal';
 import { api } from './services/api';
 import type { NotifyDetail } from './utils/notify';
 
-const ChatPanel = lazy(() => import('./components/chatbot/ChatPanel').then(module => ({ default: module.ChatPanel })));
-const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then(module => ({ default: module.AnimeDetailModal })));
-const Home = lazy(() => import('./pages/Home').then(module => ({ default: module.Home })));
-const Catalog = lazy(() => import('./pages/Catalog').then(module => ({ default: module.Catalog })));
-const Seasons = lazy(() => import('./pages/Seasons').then(module => ({ default: module.Seasons })));
-const Mylist = lazy(() => import('./pages/Mylist').then(module => ({ default: module.Mylist })));
-const Manga = lazy(() => import('./pages/Manga').then(module => ({ default: module.Manga })));
-const Scraping = lazy(() => import('./pages/Scraping').then(module => ({ default: module.Scraping })));
-const Settings = lazy(() => import('./pages/Settings').then(module => ({ default: module.Settings })));
-const AdvancedSearch = lazy(() => import('./components/search/AdvancedSearch').then(module => ({ default: module.AdvancedSearch })));
-const Recommendations = lazy(() => import('./pages/Recommendations').then(module => ({ default: module.Recommendations })));
+const loadChatPanel = () => import('./components/chatbot/ChatPanel');
+const loadHome = () => import('./pages/Home');
+const loadCatalog = () => import('./pages/Catalog');
+const loadSeasons = () => import('./pages/Seasons');
+const loadMylist = () => import('./pages/Mylist');
+const loadManga = () => import('./pages/Manga');
+const loadScraping = () => import('./pages/Scraping');
+const loadSettings = () => import('./pages/Settings');
+const loadAdvancedSearch = () => import('./components/search/AdvancedSearch');
+const loadRecommendations = () => import('./pages/Recommendations');
+
+const ChatPanel = lazy(() => loadChatPanel().then(module => ({ default: module.ChatPanel })));
+const Home = lazy(() => loadHome().then(module => ({ default: module.Home })));
+const Catalog = lazy(() => loadCatalog().then(module => ({ default: module.Catalog })));
+const Seasons = lazy(() => loadSeasons().then(module => ({ default: module.Seasons })));
+const Mylist = lazy(() => loadMylist().then(module => ({ default: module.Mylist })));
+const Manga = lazy(() => loadManga().then(module => ({ default: module.Manga })));
+const Scraping = lazy(() => loadScraping().then(module => ({ default: module.Scraping })));
+const Settings = lazy(() => loadSettings().then(module => ({ default: module.Settings })));
+const AdvancedSearch = lazy(() => loadAdvancedSearch().then(module => ({ default: module.AdvancedSearch })));
+const Recommendations = lazy(() => loadRecommendations().then(module => ({ default: module.Recommendations })));
 
 const PageFallback = () => (
   <div className="flex flex-col items-center justify-center py-20 space-y-3">
@@ -63,6 +74,16 @@ function App() {
       window.removeEventListener('openAnimeDetail', handleOpenDetail);
       window.removeEventListener('maplevault:data-changed', handleDataChanged);
     };
+  }, []);
+
+  // Preload core views right after initial paint so navigation opens instantaneously.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCatalog();
+      void loadSeasons();
+      void loadManga();
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -212,17 +233,15 @@ function App() {
 
       {/* Modal de Detalle de Anime */}
       {(selectedAnimeId !== null || selectedExternalAnime !== null) && (
-        <Suspense fallback={null}>
-          <AnimeDetailModal
-            animeId={selectedAnimeId}
-            externalAnime={selectedExternalAnime}
-            onClose={() => {
-              setSelectedAnimeId(null);
-              setSelectedExternalAnime(null);
-            }}
-            onRefresh={handleRefreshData}
-          />
-        </Suspense>
+        <AnimeDetailModal
+          animeId={selectedAnimeId}
+          externalAnime={selectedExternalAnime}
+          onClose={() => {
+            setSelectedAnimeId(null);
+            setSelectedExternalAnime(null);
+          }}
+          onRefresh={handleRefreshData}
+        />
       )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

@@ -119,6 +119,10 @@ export const Seasons: React.FC<SeasonsProps> = ({ onViewDetails }) => {
 
   useEffect(() => {
     const previous = previousCurrentSeason.current;
+    const seasonChanged =
+      previous.year !== currentAnimeSeason.year ||
+      previous.season !== currentAnimeSeason.season;
+    if (!seasonChanged) return;
     if (selectedYear === previous.year && selectedSeason === previous.season) {
       setSelectedYear(currentAnimeSeason.year);
       setSelectedSeason(currentAnimeSeason.season);
@@ -130,20 +134,26 @@ export const Seasons: React.FC<SeasonsProps> = ({ onViewDetails }) => {
     selectedYear
   ]);
 
+  const loadMoreRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    loadMoreRef.current = loadMoreSeasonData;
+  }, [loadMoreSeasonData]);
+
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
-          loadMoreSeasonData();
+          loadMoreRef.current();
         }
       },
-      { rootMargin: '240px' }
+      { rootMargin: '320px' }
     );
-    if (observerTarget.current) {
-      observer.observe(observerTarget.current);
+    const el = observerTarget.current;
+    if (el) {
+      observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [loadMoreSeasonData]);
+  }, [loading, animes.length]);
 
   const handleSyncSeason = async () => {
     try {
@@ -232,11 +242,16 @@ export const Seasons: React.FC<SeasonsProps> = ({ onViewDetails }) => {
 
       {/* Resultados de Temporada Local */}
       {loading ? (
-        <div className="flex-1 flex items-center justify-center min-h-[30vh]">
-          <div className="flex flex-col items-center space-y-2">
-            <div className="h-8 w-8 border-3 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
-            <span className="text-xs text-slate-400">Cargando temporada...</span>
-          </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6" aria-label="Cargando temporada">
+          {Array.from({ length: 10 }).map((_, idx) => (
+            <div key={idx} className="overflow-hidden rounded-xl border border-[var(--border-light)] bg-[var(--bg-card)]">
+              <div className="aspect-[3/4] w-full bg-slate-900/90" />
+              <div className="space-y-2 p-3">
+                <div className="h-2.5 w-1/2 rounded bg-slate-800/80" />
+                <div className="h-3.5 w-4/5 rounded bg-slate-800/80" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : animes.length === 0 ? (
         <div className="p-12 border border-dashed border-dark-border/60 rounded-3xl text-center flex flex-col items-center space-y-4">

@@ -792,6 +792,18 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
     return result?.pages?.[0] || null;
   }, [offlineReaderKey, offlineReaderSeries]);
 
+  const loadOfflinePagesBatch = useCallback(async (offset: number, limit: number) => {
+    const apiOffline = (window as any).electronAPI?.manga;
+    if (!apiOffline?.readChapter || !offlineReaderSeries || !offlineReaderKey) return [];
+    const result = await apiOffline.readChapter({
+      series: offlineReaderSeries,
+      chapter: offlineReaderKey,
+      offset,
+      limit
+    });
+    return Array.isArray(result?.pages) ? result.pages : [];
+  }, [offlineReaderKey, offlineReaderSeries]);
+
   const toggleSourceAccordion = (source: string) => {
     setExpandedSources(prev => {
       const next = new Set(prev);
@@ -1066,8 +1078,8 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
                   {recentResults.map(item => (
                     <button key={`recent-${item.id}`} type="button" onClick={() => handleSelectOnline(item)} className="group overflow-hidden rounded-lg border border-[var(--border-medium)] bg-slate-900/55 text-left transition-transform hover:-translate-y-0.5 hover:border-[var(--accent-primary)]">
                       <div className="relative aspect-[3/4] bg-slate-950">
-                        {item.coverUrl ? <img src={item.coverUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-8 w-8 text-[var(--text-dim)]" /></div>}
-                        <span className={`absolute left-2 top-2 rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase backdrop-blur-sm ${getSourceBadgeClass(selectedProvider.id)}`}>{selectedProvider.label}</span>
+                        {item.coverUrl ? <img src={item.coverUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-8 w-8 text-[var(--text-dim)]" /></div>}
+                        <span className={`absolute left-2 top-2 rounded border bg-slate-950/88 px-1.5 py-0.5 text-[9px] font-bold uppercase ${getSourceBadgeClass(selectedProvider.id)}`}>{selectedProvider.label}</span>
                       </div>
                       <div className="p-3"><h3 className="line-clamp-2 text-xs font-bold text-[var(--text-main)]">{item.title}</h3></div>
                     </button>
@@ -1101,9 +1113,9 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
                 >
                   <div className="relative aspect-[3/4] bg-slate-950">
                     {item.coverUrl ? (
-                      <img src={item.coverUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
+                      <img src={item.coverUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
                     ) : <div className="flex h-full items-center justify-center"><BookOpen className="h-10 w-10 text-[var(--text-dim)]" /></div>}
-                    <span className={`absolute left-2 top-2 rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase backdrop-blur-sm ${getSourceBadgeClass(selectedProvider.id)}`}>{selectedProvider.label}</span>
+                    <span className={`absolute left-2 top-2 rounded border bg-slate-950/88 px-1.5 py-0.5 text-[9px] font-bold uppercase ${getSourceBadgeClass(selectedProvider.id)}`}>{selectedProvider.label}</span>
                   </div>
                   <div className="p-4">
                     <h2 className="line-clamp-2 text-sm font-bold text-[var(--text-main)]">{item.title}</h2>
@@ -1230,6 +1242,7 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
               totalPages={reader.totalPages}
               quality={reader.quality}
               onPageRequest={offlineReaderKey ? loadOfflinePage : undefined}
+              onPagesBatchRequest={offlineReaderKey ? loadOfflinePagesBatch : undefined}
               downloadLoading={downloadingChapters.has(readerChapter.id)}
               onClose={() => { setReader(null); setReaderChapter(null); setOfflineReaderKey(''); setOfflineReaderSeries(''); }}
               onDownload={() => {
@@ -1306,16 +1319,16 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
                   <button key={item.id} type="button" onClick={() => void handleSelectLocal(item)} className="group overflow-hidden rounded-lg border border-[var(--border-medium)] bg-slate-900/55 text-left transition-transform hover:-translate-y-0.5 hover:border-[var(--accent-primary)]">
                     <div className="relative aspect-[3/4] bg-slate-950">
                       {item.cover_image ? (
-                        <img src={item.cover_image} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
+                        <img src={item.cover_image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
                       ) : (
                         <div className="flex h-full items-center justify-center"><BookOpen className="h-10 w-10 text-[var(--text-dim)]" /></div>
                       )}
                       <div className="absolute left-2 top-2 flex flex-wrap gap-1">
-                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase backdrop-blur-sm ${getSourceBadgeClass(item.source)}`}>
+                        <span className={`rounded border bg-slate-950/88 px-1.5 py-0.5 text-[9px] font-bold uppercase ${getSourceBadgeClass(item.source)}`}>
                           {getSourceLabel(item.source)}
                         </span>
                         {extraSources > 0 && (
-                          <span className="rounded border border-emerald-500/30 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 backdrop-blur-sm">
+                          <span className="rounded border border-emerald-500/30 bg-slate-950/88 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
                             +{extraSources}
                           </span>
                         )}
@@ -1610,6 +1623,7 @@ export const Manga: React.FC<MangaProps> = ({ refreshTrigger = 0 }) => {
           totalPages={reader.totalPages}
           quality={reader.quality}
           onPageRequest={offlineReaderKey ? loadOfflinePage : undefined}
+          onPagesBatchRequest={offlineReaderKey ? loadOfflinePagesBatch : undefined}
           downloadLoading={downloadingChapters.has(readerChapter.id)}
           onClose={() => { setReader(null); setReaderChapter(null); setOfflineReaderKey(''); setOfflineReaderSeries(''); }}
           onDownload={() => {

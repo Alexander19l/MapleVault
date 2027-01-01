@@ -2,7 +2,8 @@
 set -euo pipefail
 
 VERSION="2.0.0"
-RELEASE_TAG="v2.0.0-linux.1"
+RPM_RELEASE="${RPM_RELEASE:-2}"
+RELEASE_TAG="${RELEASE_TAG:-v2.0.0-linux.2}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist-linux"
 BIN_PATH="${REPO_ROOT}/rust/maplevault-tauri/target/release/maplevault-tauri"
@@ -44,7 +45,7 @@ cat > "${RPM_TOP}/SPECS/maplevault.spec" <<EOF
 
 Name:           MapleVault
 Version:        ${VERSION}
-Release:        1
+Release:        ${RPM_RELEASE}
 Summary:        Biblioteca local de anime y manga (Edicion Rust + Tauri v2)
 License:        Proprietary
 BuildArch:      x86_64
@@ -86,7 +87,7 @@ if [[ -z "${RPM_OUT}" ]]; then
   echo "ERROR: rpmbuild no genero ningun .rpm" >&2
   exit 1
 fi
-cp "${RPM_OUT}" "${DIST_DIR}/MapleVault-${VERSION}-1.x86_64.rpm"
+cp "${RPM_OUT}" "${DIST_DIR}/MapleVault-${VERSION}-${RPM_RELEASE}.x86_64.rpm"
 
 # 2. Instalador portable universal Linux (.tar.gz + install.sh + uninstall.sh)
 TAR_STAGE="$(mktemp -d /tmp/mv-tarstage-XXXXXX)"

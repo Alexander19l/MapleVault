@@ -273,7 +273,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         </button>
 
         {/* Cabecera */}
-        <div className="no-drag flex min-h-13 shrink-0 select-none items-center justify-between gap-2 border-b border-white/5 bg-black/40 px-3 py-2.5 backdrop-blur-md">
+        <div className="no-drag flex min-h-13 shrink-0 select-none items-center justify-between gap-2 border-b border-white/5 bg-[#0d0f14]/95 px-3 py-2.5">
           <div className="flex min-w-0 flex-1 items-center space-x-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-primary)]/20 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] shadow-md">
               <Sparkles className="h-4 w-4" />

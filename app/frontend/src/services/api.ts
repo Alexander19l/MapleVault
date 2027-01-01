@@ -59,6 +59,25 @@ const GET_CACHE_TTL_MS = 30_000;
 const GET_CACHE_MAX_ENTRIES = 120;
 const getCache = new Map<string, { expiresAt: number; response: any }>();
 
+const ANIME_PREVIEW_MAX_ENTRIES = 500;
+const animePreviewCache = new Map<number, any>();
+
+const rememberAnimePreviews = (list: any) => {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    const id = Number(item?.id ?? item?.anime_id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    if (animePreviewCache.size >= ANIME_PREVIEW_MAX_ENTRIES) {
+      const oldest = animePreviewCache.keys().next().value;
+      if (oldest !== undefined) animePreviewCache.delete(oldest);
+    }
+    const normalized = item.anime_id && !item.id ? { ...item, id } : item;
+    animePreviewCache.set(id, normalized);
+  }
+};
+
+export const getCachedAnimePreview = (id: number) => animePreviewCache.get(id) ?? null;
+
 const shouldCacheGet = (url: string, config?: { responseType?: string; params?: Record<string, any> }) => {
   if (config?.responseType === 'blob' || config?.responseType === 'arraybuffer') return false;
   if (
@@ -145,6 +164,7 @@ export const api = {
     includeSynopsis?: boolean;
   } = {}) => {
     const response = await client.get('/anime', { params: filters });
+    rememberAnimePreviews(Array.isArray(response.data) ? response.data : response.data?.items);
     return response.data;
   },
 
@@ -166,6 +186,7 @@ export const api = {
     const response = await client.get('/anime', {
       params: { ...filters, withTotal: true }
     });
+    rememberAnimePreviews(response.data?.items);
     return response.data as {
       items: any[];
       total: number;
@@ -176,6 +197,8 @@ export const api = {
 
   getDashboardSummary: async () => {
     const response = await client.get('/dashboard/summary');
+    rememberAnimePreviews(response.data?.recentAdded);
+    rememberAnimePreviews(response.data?.airingList);
     return response.data;
   },
 
@@ -184,8 +207,11 @@ export const api = {
     return response.data;
   },
 
-  getAnimeDetail: async (id: number) => {
-    const response = await client.get(`/anime/${id}`);
+  getAnimeDetail: async (id: number, options?: { deferTranslation?: boolean }) => {
+    const response = await client.get(`/anime/${id}`, {
+      params: options?.deferTranslation ? { deferTranslation: '1' } : undefined
+    });
+    if (response.data?.id) rememberAnimePreviews([response.data]);
     return response.data;
   },
 
@@ -217,6 +243,7 @@ export const api = {
   // Lista de Usuario
   getUserList: async (filters: { status?: string; favorite?: number } = {}) => {
     const response = await client.get('/user-list', { params: filters });
+    rememberAnimePreviews(response.data);
     return response.data;
   },
 
@@ -252,6 +279,7 @@ export const api = {
   // Recomendaciones
   getRecommendations: async () => {
     const response = await client.get('/recommendations');
+    rememberAnimePreviews(response.data);
     return response.data;
   },
 

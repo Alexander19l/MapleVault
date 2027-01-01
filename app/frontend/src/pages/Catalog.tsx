@@ -119,20 +119,26 @@ export const Catalog: React.FC<CatalogProps> = ({ onViewDetails, refreshTrigger,
     }
   }, [loading, loadingMore, animes.length, totalCount, buildCatalogFilters, viewMode]);
 
+  const loadMoreRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    loadMoreRef.current = loadMoreCatalog;
+  }, [loadMoreCatalog]);
+
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
-          loadMoreCatalog();
+          loadMoreRef.current();
         }
       },
-      { rootMargin: '240px' }
+      { rootMargin: '320px' }
     );
-    if (observerTarget.current) {
-      observer.observe(observerTarget.current);
+    const el = observerTarget.current;
+    if (el) {
+      observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [loadMoreCatalog]);
+  }, [loading, animes.length]);
 
   const loadGenres = useCallback(async () => {
     try {
@@ -474,11 +480,26 @@ export const Catalog: React.FC<CatalogProps> = ({ onViewDetails, refreshTrigger,
 
       {/* Grid del Catálogo */}
       {loading ? (
-        <div className="flex-1 flex items-center justify-center min-h-[40vh]">
-          <div className="flex flex-col items-center space-y-2">
-            <div className={`h-8 w-8 border-3 ${isAdultsOnly ? 'border-rose-500' : 'border-primary-500'} border-t-transparent rounded-full animate-spin`}></div>
-            <span className="text-xs text-slate-400">Filtrando catálogo...</span>
-          </div>
+        <div className={
+          viewMode === 'card'
+            ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6'
+            : viewMode === 'list'
+              ? 'space-y-4'
+              : 'grid grid-cols-1 md:grid-cols-2 gap-3'
+        } aria-label="Cargando catálogo">
+          {Array.from({ length: viewMode === 'card' ? 10 : 6 }).map((_, idx) => (
+            viewMode === 'card' ? (
+              <div key={idx} className="overflow-hidden rounded-xl border border-[var(--border-light)] bg-[var(--bg-card)]">
+                <div className="aspect-[3/4] w-full bg-slate-900/90" />
+                <div className="space-y-2 p-3">
+                  <div className="h-2.5 w-1/2 rounded bg-slate-800/80" />
+                  <div className="h-3.5 w-4/5 rounded bg-slate-800/80" />
+                </div>
+              </div>
+            ) : (
+              <div key={idx} className="h-24 rounded-xl border border-[var(--border-light)] bg-[var(--bg-card)]/70" />
+            )
+          ))}
         </div>
       ) : animes.length === 0 ? (
         <div className="py-20 border border-dashed border-dark-border/60 rounded-3xl text-center flex flex-col items-center space-y-3">
@@ -528,7 +549,7 @@ export const Catalog: React.FC<CatalogProps> = ({ onViewDetails, refreshTrigger,
 
       {/* Modal Manual de Creación */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 flex items-center justify-center p-4">
           <div className="relative w-full max-w-2xl bg-dark-card border border-dark-border rounded-3xl overflow-hidden shadow-2xl p-6">
             <div className="flex items-center justify-between border-b border-dark-border/60 pb-3 mb-4">
               <h3 className="text-lg font-bold text-white flex items-center">

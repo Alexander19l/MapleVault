@@ -20,6 +20,7 @@ interface AnimeDetailHeroProps {
   handleSaveProgress: (e: React.FormEvent) => void;
   handleRemoveFromList: () => void;
   handleOpenExternal: (url?: string) => void;
+  translatingSynopsis?: boolean;
 }
 
 export const AnimeDetailHero: React.FC<AnimeDetailHeroProps> = ({
@@ -38,7 +39,8 @@ export const AnimeDetailHero: React.FC<AnimeDetailHeroProps> = ({
   savingProgress,
   handleSaveProgress,
   handleRemoveFromList,
-  handleOpenExternal
+  handleOpenExternal,
+  translatingSynopsis = false
 }) => {
   const displayGenres = Array.isArray(anime.genres_es) && anime.genres_es.length > 0
     ? anime.genres_es
@@ -47,12 +49,15 @@ export const AnimeDetailHero: React.FC<AnimeDetailHeroProps> = ({
   return (
     <div className="space-y-6">
       {/* Banner / Backdrop Header */}
-      <div className="h-56 relative rounded-2xl overflow-hidden shrink-0 select-none shadow-lg">
-        <img
-          src={anime.banner_image || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=1000&auto=format&fit=crop'}
-          alt={anime.title}
-          className="w-full h-full object-cover brightness-[0.3]"
-        />
+      <div className="h-56 relative rounded-2xl overflow-hidden shrink-0 select-none shadow-lg bg-gradient-to-br from-slate-900 via-[#151822] to-slate-950">
+        {(anime.banner_image || anime.cover_image) && (
+          <img
+            src={anime.banner_image || anime.cover_image}
+            alt={anime.title}
+            decoding="async"
+            className="w-full h-full object-cover opacity-35"
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-transparent to-black/30" />
 
         {/* Floating title details */}
@@ -78,6 +83,7 @@ export const AnimeDetailHero: React.FC<AnimeDetailHeroProps> = ({
             <img
               src={anime.cover_image || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?q=80&w=300&auto=format&fit=crop'}
               alt={anime.title}
+              decoding="async"
               className="w-full h-full object-cover"
             />
           </div>
@@ -119,9 +125,16 @@ export const AnimeDetailHero: React.FC<AnimeDetailHeroProps> = ({
         <div className="md:col-span-2 space-y-6">
           {/* Synopsis */}
           <div>
-            <h4 className="text-[10px] font-extrabold text-[var(--text-dim)] uppercase tracking-wider mb-2">
-              Sinopsis
-            </h4>
+            <div className="flex items-center gap-2 mb-2">
+              <h4 className="text-[10px] font-extrabold text-[var(--text-dim)] uppercase tracking-wider">
+                Sinopsis
+              </h4>
+              {translatingSynopsis && (
+                <span className="inline-flex items-center gap-1 rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                  Traduciendo...
+                </span>
+              )}
+            </div>
             <p className="text-[var(--text-muted)] text-xs leading-relaxed whitespace-pre-wrap">
               {anime.synopsis || 'No hay sinopsis disponible para esta serie.'}
             </p>

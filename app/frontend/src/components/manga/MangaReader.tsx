@@ -39,6 +39,7 @@ interface MangaReaderProps {
   totalPages?: number;
   quality?: 'data' | 'data-saver';
   onPageRequest?: (index: number) => Promise<string | null>;
+  onPagesBatchRequest?: (offset: number, limit: number) => Promise<string[]>;
   downloadLoading?: boolean;
   onClose: () => void;
   onDownload?: () => void;
@@ -100,6 +101,7 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
   totalPages,
   quality,
   onPageRequest,
+  onPagesBatchRequest,
   downloadLoading = false,
   onClose,
   onDownload
@@ -112,59 +114,125 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [loadedPages, setLoadedPages] = useState<string[]>(pages);
   const [pageLoading, setPageLoading] = useState(false);
+  const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
+  const [retryVersions, setRetryVersions] = useState<Record<number, number>>({});
   const pageRequestId = useRef(0);
+  const loadedPagesRef = useRef<string[]>(pages);
+  const inflightPagesRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    loadedPagesRef.current = loadedPages;
+  }, [loadedPages]);
   const pageCount = Math.max(totalPages ?? pages.length, pages.length);
 
   useEffect(() => {
     setLoadedPages(pages);
     setPageIndex(0);
+    setFailedPages({});
+    setRetryVersions({});
+    inflightPagesRef.current.clear();
   }, [chapterLabel, pages]);
 
-  const loadPage = useCallback(async (index: number) => {
-    if (index < 0 || index >= pageCount || loadedPages[index] || !onPageRequest) return;
-    const requestId = ++pageRequestId.current;
-    setPageLoading(true);
+  const loadPage = useCallback(async (index: number, silent = false) => {
+    if (index < 0 || index >= pageCount || loadedPagesRef.current[index] || !onPageRequest) return;
+    if (inflightPagesRef.current.has(index)) return;
+    inflightPagesRef.current.add(index);
+    const requestId = silent ? pageRequestId.current : ++pageRequestId.current;
+    if (!silent) setPageLoading(true);
     try {
       const page = await onPageRequest(index);
-      if (page && requestId === pageRequestId.current) {
+      if (page) {
         setLoadedPages(current => {
+          if (current[index] === page) return current;
           const next = [...current];
           next[index] = page;
           return next;
         });
+        setFailedPages(curr => (curr[index] ? { ...curr, [index]: false } : curr));
       }
+    } catch {
+      if (!silent) setFailedPages(curr => ({ ...curr, [index]: true }));
     } finally {
-      if (requestId === pageRequestId.current) setPageLoading(false);
+      inflightPagesRef.current.delete(index);
+      if (!silent && requestId === pageRequestId.current) setPageLoading(false);
     }
-  }, [loadedPages, onPageRequest, pageCount]);
+  }, [onPageRequest, pageCount]);
 
   useEffect(() => {
-    void loadPage(pageIndex);
-  }, [loadPage, pageIndex]);
+    void loadPage(pageIndex, false);
+    if (preferences.mode === 'page' && onPageRequest) {
+      // Prefetch next 2 offline pages silently for instant page turns.
+      void loadPage(pageIndex + 1, true);
+      void loadPage(pageIndex + 2, true);
+    }
+  }, [loadPage, onPageRequest, pageIndex, preferences.mode]);
 
   useEffect(() => {
-    if (preferences.mode !== 'continuous' || !onPageRequest) return;
-    const missing = Array.from({ length: pageCount }, (_, index) => index)
-      .filter(index => !loadedPages[index]);
-    if (missing.length === 0) return;
+    if (preferences.mode !== 'continuous' || (!onPagesBatchRequest && !onPageRequest)) return;
     let cancelled = false;
-    setPageLoading(true);
-    void Promise.all(missing.map(index => onPageRequest(index)))
-      .then(results => {
-        if (cancelled) return;
-        setLoadedPages(current => {
-          const next = [...current];
-          results.forEach((page, resultIndex) => {
-            if (page) next[missing[resultIndex]] = page;
+    const runChunkedLoad = async () => {
+      const CHUNK_SIZE = onPagesBatchRequest ? 6 : 3;
+      let start = 0;
+      while (!cancelled && start < pageCount) {
+        while (start < pageCount && loadedPagesRef.current[start]) start += 1;
+        if (start >= pageCount || cancelled) break;
+        setPageLoading(true);
+        if (onPagesBatchRequest) {
+          const batchLen = Math.min(CHUNK_SIZE, pageCount - start);
+          const batch = await onPagesBatchRequest(start, batchLen).catch(() => []);
+          if (cancelled) break;
+          if (!batch.length) {
+            start += batchLen;
+            continue;
+          }
+          setLoadedPages(current => {
+            const next = [...current];
+            batch.forEach((p, idx) => {
+              if (p) next[start + idx] = p;
+            });
+            return next;
           });
-          return next;
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setPageLoading(false);
-      });
+          start += batchLen;
+        } else if (onPageRequest) {
+          const indices: number[] = [];
+          for (let i = start; i < pageCount && indices.length < CHUNK_SIZE; i += 1) {
+            if (!loadedPagesRef.current[i] && !inflightPagesRef.current.has(i)) indices.push(i);
+          }
+          if (!indices.length) {
+            start += 1;
+            continue;
+          }
+          indices.forEach(i => inflightPagesRef.current.add(i));
+          const results = await Promise.all(indices.map(i => onPageRequest(i).catch(() => null)));
+          indices.forEach(i => inflightPagesRef.current.delete(i));
+          if (cancelled) break;
+          setLoadedPages(current => {
+            const next = [...current];
+            results.forEach((p, idx) => {
+              if (p) next[indices[idx]] = p;
+            });
+            return next;
+          });
+          start = indices[indices.length - 1] + 1;
+        }
+      }
+      if (!cancelled) setPageLoading(false);
+    };
+    void runChunkedLoad();
     return () => { cancelled = true; };
-  }, [loadedPages, onPageRequest, pageCount, preferences.mode]);
+  }, [chapterLabel, onPageRequest, onPagesBatchRequest, pageCount, preferences.mode]);
+
+  const retryPage = useCallback((index: number) => {
+    setFailedPages(curr => ({ ...curr, [index]: false }));
+    setRetryVersions(curr => ({ ...curr, [index]: (curr[index] || 0) + 1 }));
+    if (onPageRequest) {
+      setLoadedPages(curr => {
+        const next = [...curr];
+        next[index] = '';
+        return next;
+      });
+      void loadPage(index, false);
+    }
+  }, [loadPage, onPageRequest]);
 
   const updatePreferences = useCallback((patch: Partial<ReaderPreferences>) => {
     setPreferences(current => ({ ...current, ...patch }));
@@ -311,7 +379,7 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
       style={{ backgroundColor: BACKGROUNDS[preferences.background] }}
       aria-label={`Lector de ${title}, ${chapterLabel}`}
     >
-      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d0f14]/96 px-2 py-2 backdrop-blur sm:px-3">
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d0f14] px-2 py-2 sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <TooltipIconButton tooltip="Volver a capítulos" onClick={closeReader} className="size-9 shrink-0 text-slate-300 hover:bg-white/10 hover:text-white">
             <ArrowLeft className="h-4 w-4" />
@@ -397,7 +465,7 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
       </header>
 
       {settingsOpen && (
-        <aside className="absolute right-2 top-28 z-40 max-h-[calc(100dvh-8rem)] w-[min(20rem,calc(100%-1rem))] overflow-y-auto rounded-lg border border-white/15 bg-[#151820]/98 p-4 text-slate-200 shadow-2xl backdrop-blur sm:top-14" aria-label="Preferencias del lector">
+        <aside className="absolute right-2 top-28 z-40 max-h-[calc(100dvh-8rem)] w-[min(20rem,calc(100%-1rem))] overflow-y-auto rounded-lg border border-white/15 bg-[#151820] p-4 text-slate-200 shadow-2xl sm:top-14" aria-label="Preferencias del lector">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-white">Preferencias</h3>
             <TooltipIconButton tooltip="Restablecer apariencia" onClick={resetVisualSettings} className="size-8 text-slate-400 hover:bg-white/10 hover:text-white">
@@ -469,19 +537,33 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
       <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-auto overscroll-contain" data-testid="manga-reader-viewport">
         {preferences.mode === 'page' ? (
           <div className="relative flex min-h-full min-w-full items-start justify-center overflow-visible p-3 sm:p-5">
-            {currentPage && (
+            {currentPage && !failedPages[pageIndex] && (
               <img
-                key={currentPage}
+                key={`${currentPage}-v${retryVersions[pageIndex] || 0}`}
                 src={currentPage}
                 alt={`Página ${pageIndex + 1} de ${pageCount}`}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 draggable={false}
-                className="block shrink-0 animate-fadeIn select-none object-contain shadow-2xl"
+                onError={() => setFailedPages(curr => ({ ...curr, [pageIndex]: true }))}
+                className="block shrink-0 select-none object-contain shadow-2xl"
                 style={pageImageStyle}
                 data-testid="manga-reader-current-page"
               />
             )}
-            {!currentPage && pageLoading && <p className="absolute inset-x-0 top-1/2 text-center text-sm text-slate-400">Cargando página {pageIndex + 1}...</p>}
+            {failedPages[pageIndex] && (
+              <div className="z-20 flex flex-col items-center gap-3 self-center rounded-lg border border-rose-500/30 bg-slate-950/90 px-6 py-5 text-center">
+                <p className="text-xs font-bold text-rose-300">No se pudo cargar la página {pageIndex + 1}</p>
+                <button
+                  type="button"
+                  onClick={() => retryPage(pageIndex)}
+                  className="rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+                >
+                  Reintentar página
+                </button>
+              </div>
+            )}
+            {!currentPage && !failedPages[pageIndex] && pageLoading && <p className="absolute inset-x-0 top-1/2 text-center text-sm text-slate-400">Cargando página {pageIndex + 1}...</p>}
             <button type="button" onClick={() => moveFromPhysicalSide('left')} disabled={leftSideDisabled} className="group absolute inset-y-0 left-0 z-10 w-1/2 cursor-w-resize disabled:cursor-default" aria-label={preferences.direction === 'ltr' ? 'Página anterior' : 'Página siguiente'}>
               <span className="absolute left-3 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-disabled:hidden"><ChevronLeft className="h-6 w-6" /></span>
             </button>
@@ -492,17 +574,32 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
         ) : (
           <div className="mx-auto min-h-full max-w-5xl px-2 py-3 sm:px-4" data-testid="manga-reader-continuous">
             <div className="flex flex-col items-center" style={{ gap: `${preferences.gap}px` }}>
-              {loadedPages.map((page, index) => page && (
-                <img
-                  key={`${page}-${index}`}
-                  src={page}
-                  alt={`Página ${index + 1} de ${pageCount}`}
-                  loading={index < 2 ? 'eager' : 'lazy'}
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="block select-none bg-slate-950 object-contain"
-                  style={pageImageStyle}
-                />
+              {loadedPages.map((page, index) => (
+                failedPages[index] ? (
+                  <div key={`err-${index}`} className="flex flex-col items-center gap-2 rounded-lg border border-rose-500/30 bg-slate-950/90 px-5 py-4 text-center">
+                    <p className="text-xs font-bold text-rose-300">Error al cargar página {index + 1}</p>
+                    <button
+                      type="button"
+                      onClick={() => retryPage(index)}
+                      className="rounded-md bg-[var(--accent-primary)] px-3 py-1 text-xs font-bold text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+                    >
+                      Reintentar
+                    </button>
+                  </div>
+                ) : page ? (
+                  <img
+                    key={`${page}-${index}-v${retryVersions[index] || 0}`}
+                    src={page}
+                    alt={`Página ${index + 1} de ${pageCount}`}
+                    loading={index < 2 ? 'eager' : 'lazy'}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    onError={() => setFailedPages(curr => ({ ...curr, [index]: true }))}
+                    className="block select-none bg-slate-950 object-contain"
+                    style={pageImageStyle}
+                  />
+                ) : null
               ))}
             </div>
           </div>
