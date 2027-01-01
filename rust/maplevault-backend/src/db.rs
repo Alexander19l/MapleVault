@@ -594,6 +594,8 @@ pub fn init_schema_sync(conn: &Connection) -> Result<(), DbError> {
         "CREATE INDEX IF NOT EXISTS idx_anime_year ON anime(year)",
         "CREATE INDEX IF NOT EXISTS idx_anime_season ON anime(season)",
         "CREATE INDEX IF NOT EXISTS idx_anime_year_season_popularity ON anime(year, season, popularity DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_anime_adult_popularity ON anime(is_adult, popularity DESC, score DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_anime_adult_year_season_pop ON anime(is_adult, year, season, popularity DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_anime_score ON anime(score)",
         "CREATE INDEX IF NOT EXISTS idx_anime_popularity ON anime(popularity)",
         "CREATE INDEX IF NOT EXISTS idx_anime_status_popularity ON anime(status, popularity DESC, score DESC, id DESC)",
@@ -672,7 +674,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(tables, 21);
-        assert_eq!(indexes, 32);
+        assert_eq!(indexes, 34);
         assert_eq!(anime_count, 0, "Normal installs must never insert demo data");
         assert_eq!(sources_count, 4);
         assert_eq!(manga_sources_count, 4);

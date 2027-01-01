@@ -41,7 +41,7 @@ fn get_cover_url(entity: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| s.len() <= 255)?;
     Some(format!(
-        "https://{MANGADEX_UPLOADS_HOST}/covers/{id}/{file_name}.256.jpg"
+        "https://{MANGADEX_UPLOADS_HOST}/covers/{id}/{file_name}.512.jpg"
     ))
 }
 

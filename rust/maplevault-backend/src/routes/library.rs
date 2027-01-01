@@ -20,8 +20,8 @@ use crate::routes::common::{
 };
 use crate::scraping::anilist::{get_anilist_anime_by_id, search_anilist};
 use crate::translation::{
-    decorate_anime_list_with_spanish_translation, decorate_anime_with_spanish_translation,
-    get_effective_translation_settings,
+    decorate_anime_cached_only, decorate_anime_list_with_spanish_translation,
+    decorate_anime_with_spanish_translation, get_effective_translation_settings,
 };
 use crate::validators::{validate_anime_payload, validate_payload_size, validate_user_list_input};
 use crate::AppState;
@@ -141,6 +141,25 @@ async fn list_anime(
     let translate_synopsis = is_truthy(query.translate_synopsis.as_deref());
     let include_synopsis = is_truthy(query.include_synopsis.as_deref()) || translate_synopsis;
 
+    let count_cache_key = format!(
+        "anime_total:{}:{}:{}:{}:{}:{}:{}:{}",
+        adult_mode.as_deref().unwrap_or(""),
+        q_trimmed.as_deref().unwrap_or(""),
+        year_num.map(|v| v.to_string()).unwrap_or_default(),
+        season.as_deref().unwrap_or(""),
+        genre.as_deref().unwrap_or(""),
+        status.as_deref().unwrap_or(""),
+        anime_type.as_deref().unwrap_or(""),
+        score_min.map(|v| v.to_string()).unwrap_or_default(),
+    );
+    let cached_total = if with_total {
+        state
+            .get_cached(&count_cache_key)
+            .and_then(|v| v.as_i64())
+    } else {
+        None
+    };
+
     let res = state
         .db
         .run(move |conn| {
@@ -198,25 +217,38 @@ async fn list_anime(
                  a.start_date, a.end_date, a.created_at, a.updated_at, a.is_adult"
             };
 
-            let mut list_sql = format!(
-                "SELECT {anime_select}, ul.watch_status, ul.favorite, ul.user_score, ul.episodes_watched, ul.notes,
-                        GROUP_CONCAT(DISTINCT g.name) as genres_joined
-                 FROM anime a
-                 LEFT JOIN user_list ul ON a.id = ul.anime_id
-                 LEFT JOIN anime_genres ag ON a.id = ag.anime_id
-                 LEFT JOIN genres g ON ag.genre_id = g.id
-                 {where_sql}
-                 GROUP BY a.id
-                 {}",
-                build_order_clause(sort.as_deref())
-            );
-
+            let order_clause = build_order_clause(sort.as_deref());
             let mut list_params = filter_params.clone();
-            if let Some(lim) = limit {
-                list_sql.push_str(" LIMIT ? OFFSET ? ");
+            let list_sql = if let Some(lim) = limit {
                 list_params.push(SqlValue::Integer(lim));
                 list_params.push(SqlValue::Integer(offset));
-            }
+                format!(
+                    "WITH page_ids AS (
+                        SELECT a.id FROM anime a {where_sql} {order_clause} LIMIT ? OFFSET ?
+                     )
+                     SELECT {anime_select}, ul.watch_status, ul.favorite, ul.user_score, ul.episodes_watched, ul.notes,
+                            GROUP_CONCAT(DISTINCT g.name) as genres_joined
+                     FROM page_ids p
+                     JOIN anime a ON a.id = p.id
+                     LEFT JOIN user_list ul ON a.id = ul.anime_id
+                     LEFT JOIN anime_genres ag ON a.id = ag.anime_id
+                     LEFT JOIN genres g ON ag.genre_id = g.id
+                     GROUP BY a.id
+                     {order_clause}"
+                )
+            } else {
+                format!(
+                    "SELECT {anime_select}, ul.watch_status, ul.favorite, ul.user_score, ul.episodes_watched, ul.notes,
+                            GROUP_CONCAT(DISTINCT g.name) as genres_joined
+                     FROM anime a
+                     LEFT JOIN user_list ul ON a.id = ul.anime_id
+                     LEFT JOIN anime_genres ag ON a.id = ag.anime_id
+                     LEFT JOIN genres g ON ag.genre_id = g.id
+                     {where_sql}
+                     GROUP BY a.id
+                     {order_clause}"
+                )
+            };
 
             let mut stmt = conn.prepare(&list_sql)?;
             let items: Vec<Value> = stmt
@@ -224,20 +256,29 @@ async fn list_anime(
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !with_total {
-                return Ok((items, None, 0i64));
+                return Ok((items, None, 0i64, false));
             }
 
-            let count_sql = format!("SELECT COUNT(DISTINCT a.id) as total FROM anime a {where_sql}");
-            let total: i64 =
-                conn.query_row(&count_sql, params_from_iter(filter_params), |r| r.get(0))?;
+            let (total, computed) = if let Some(ct) = cached_total {
+                (ct, false)
+            } else {
+                let count_sql = format!("SELECT COUNT(*) as total FROM anime a {where_sql}");
+                let t: i64 = conn.query_row(&count_sql, params_from_iter(filter_params), |r| r.get(0))?;
+                (t, true)
+            };
             let effective_limit = limit.unwrap_or(items.len() as i64);
 
-            Ok((items, Some(total), effective_limit))
+            Ok((items, Some(total), effective_limit, computed))
         })
         .await;
 
     match res {
-        Ok((items, total_opt, effective_limit)) => {
+        Ok((items, total_opt, effective_limit, computed_total)) => {
+            if computed_total {
+                if let Some(total) = total_opt {
+                    state.set_cached(&count_cache_key, json!(total), Duration::from_secs(20));
+                }
+            }
             let max_rows = if translate_synopsis {
                 items.len().min(24)
             } else {
@@ -270,7 +311,17 @@ async fn list_anime(
     }
 }
 
-async fn get_anime(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct AnimeDetailQuery {
+    defer_translation: Option<String>,
+}
+
+async fn get_anime(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<AnimeDetailQuery>,
+) -> Response {
     let Some(id) = parse_positive_id(&raw_id) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -278,6 +329,7 @@ async fn get_anime(State(state): State<AppState>, Path(raw_id): Path<String>) ->
         )
             .into_response();
     };
+    let defer_translation = is_truthy(query.defer_translation.as_deref());
 
     let res = state
         .db
@@ -304,13 +356,17 @@ async fn get_anime(State(state): State<AppState>, Path(raw_id): Path<String>) ->
     match res {
         Ok(Some(anime)) => {
             let settings = get_effective_translation_settings(&state.db.db_dir);
-            let decorated = decorate_anime_with_spanish_translation(
-                &state.db,
-                &state.no_redirect_http_client,
-                &settings,
-                anime,
-            )
-            .await;
+            let decorated = if defer_translation {
+                decorate_anime_cached_only(&state.db, &settings, anime).await
+            } else {
+                decorate_anime_with_spanish_translation(
+                    &state.db,
+                    &state.no_redirect_http_client,
+                    &settings,
+                    anime,
+                )
+                .await
+            };
             (StatusCode::OK, Json(decorated)).into_response()
         }
         Ok(None) => (
@@ -696,7 +752,7 @@ async fn recommendations(State(state): State<AppState>) -> Response {
                 &state.no_redirect_http_client,
                 &state.db.db_dir,
                 item_values,
-                10,
+                0,
             )
             .await;
             let payload = json!(decorated);
@@ -1066,7 +1122,7 @@ async fn list_user_list(
                 &state.no_redirect_http_client,
                 &state.db.db_dir,
                 rows,
-                24,
+                0,
             )
             .await;
             (StatusCode::OK, Json(Value::Array(decorated))).into_response()
@@ -1318,7 +1374,7 @@ async fn external_search(
         &state.no_redirect_http_client,
         &state.db.db_dir,
         externals,
-        10,
+        0,
     )
     .await;
     (StatusCode::OK, Json(Value::Array(decorated))).into_response()

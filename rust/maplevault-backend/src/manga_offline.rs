@@ -48,11 +48,29 @@ pub async fn download_and_save_manga_chapter(
     chapter_label: &str,
     downloads_dir: &Path,
 ) -> SaveArchiveResult {
-    let url = format!(
-        "{}/manga/online/chapters/{}/download",
-        base_url.trim_end_matches('/'),
-        chapter_id
-    );
+    let mut parsed_url = match url::Url::parse(base_url.trim_end_matches('/')) {
+        Ok(u) => u,
+        Err(e) => {
+            return SaveArchiveResult {
+                saved: false,
+                path: None,
+                extracted_pages: None,
+                error: Some(format!("URL local inválida: {e}")),
+            }
+        }
+    };
+    {
+        let Ok(mut segs) = parsed_url.path_segments_mut() else {
+            return SaveArchiveResult {
+                saved: false,
+                path: None,
+                extracted_pages: None,
+                error: Some("URL local inválida para descarga.".to_string()),
+            };
+        };
+        segs.extend(["manga", "online", "chapters", chapter_id, "download"]);
+    }
+    let url = parsed_url.to_string();
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()

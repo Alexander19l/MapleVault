@@ -23,6 +23,8 @@ const UNSUPPORTED_PLAYER_HOSTS: &[&str] = &[
     "mixdroop.bz",
     "luluvdoo.com",
     "vgfplay.com",
+    "filelions.top",
+    "dooodster.com",
 ];
 const DIRECT_WINDOW_PLAYER_HOSTS: &[&str] = &["play.echovideo.ru", "play2.echovideo.ru"];
 pub const EXTERNAL_EPISODE_LIST_CACHE_TTL: Duration = Duration::from_secs(60);

@@ -140,6 +140,20 @@ pub fn run() {
             }
             let main_win = main_builder.build()?;
 
+            #[cfg(target_os = "linux")]
+            {
+                let _ = main_win.with_webview(|platform_wv| {
+                    use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
+                    let inner: webkit2gtk::WebView = platform_wv.inner();
+                    if let Some(ctx) = inner.context() {
+                        ctx.set_cache_model(CacheModel::WebBrowser);
+                    }
+                    if let Some(settings) = inner.settings() {
+                        settings.set_enable_smooth_scrolling(true);
+                    }
+                });
+            }
+
             let app_handle = app.handle().clone();
             main_win.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {

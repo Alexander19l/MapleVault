@@ -1,8 +1,9 @@
 use reqwest::Client;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::env;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -515,6 +516,147 @@ fn translate_genres_array(anime: &Value, settings: &EffectiveTranslationSettings
         .unwrap_or_default()
 }
 
+async fn read_cached_translations_batch(
+    db: &Database,
+    keys_and_hashes: Vec<(String, String)>,
+    field: String,
+    target_language: String,
+) -> HashMap<(String, String), String> {
+    if keys_and_hashes.is_empty() {
+        return HashMap::new();
+    }
+    let unique_keys: Vec<String> = {
+        let mut seen = std::collections::HashSet::new();
+        keys_and_hashes
+            .iter()
+            .filter_map(|(k, _)| {
+                if seen.insert(k.clone()) {
+                    Some(k.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let expected: std::collections::HashSet<(String, String)> =
+        keys_and_hashes.into_iter().collect();
+
+    db.run(move |conn| {
+        let placeholders = vec!["?"; unique_keys.len()].join(", ");
+        let sql = format!(
+            "SELECT entity_key, source_hash, translated_text
+             FROM anime_translations
+             WHERE field = ? AND target_language = ? AND status = 'translated'
+               AND entity_key IN ({placeholders})"
+        );
+        let mut sql_params: Vec<SqlValue> = Vec::with_capacity(2 + unique_keys.len());
+        sql_params.push(SqlValue::Text(field));
+        sql_params.push(SqlValue::Text(target_language));
+        for k in unique_keys {
+            sql_params.push(SqlValue::Text(k));
+        }
+        let mut stmt = conn.prepare(&sql)?;
+        let mut map = HashMap::new();
+        for row in stmt.query_map(params_from_iter(sql_params), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (ek, sh, txt) = row?;
+            if expected.contains(&(ek.clone(), sh.clone())) {
+                map.insert((ek, sh), txt);
+            }
+        }
+        Ok(map)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+pub async fn decorate_anime_cached_only(
+    db: &Database,
+    settings: &EffectiveTranslationSettings,
+    mut anime: Value,
+) -> Value {
+    let entity_key = get_anime_entity_key(&anime);
+    let original_synopsis = anime
+        .get("synopsis_original")
+        .or_else(|| anime.get("synopsis"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let (final_synopsis, status, translated, cached) = if original_synopsis.is_empty() {
+        (String::new(), "empty", false, false)
+    } else if !settings.enabled || !settings.translate_synopsis {
+        (original_synopsis.clone(), "disabled", false, false)
+    } else if original_synopsis.chars().count() < 30 || is_probably_spanish(&original_synopsis) {
+        (original_synopsis.clone(), "spanish_source", false, false)
+    } else {
+        let hash = source_hash(&original_synopsis);
+        let cached_opt = if settings.cache_enabled {
+            read_cached_translation(
+                db,
+                entity_key,
+                "synopsis".to_string(),
+                settings.target_language.clone(),
+                hash,
+            )
+            .await
+        } else {
+            None
+        };
+        if let Some(hit) = cached_opt {
+            (hit, "cached", true, true)
+        } else if now_ms() < LIBRETRANSLATE_UNAVAILABLE_UNTIL_MS.load(Ordering::Relaxed) {
+            (original_synopsis.clone(), "provider_unavailable", false, false)
+        } else {
+            (original_synopsis.clone(), "pending", false, false)
+        }
+    };
+
+    let genres_es = translate_genres_array(&anime, settings);
+    let status_label_es = anime.get("status").and_then(Value::as_str).map(|s| {
+        if settings.translate_statuses {
+            translate_status_label(s)
+        } else {
+            s.to_string()
+        }
+    });
+    let type_label_es = anime
+        .get("type")
+        .and_then(Value::as_str)
+        .map(translate_type_label);
+
+    if let Some(obj) = anime.as_object_mut() {
+        if !original_synopsis.is_empty() {
+            obj.insert("synopsis_original".to_string(), Value::String(original_synopsis));
+        }
+        obj.insert("synopsis_es".to_string(), Value::String(final_synopsis.clone()));
+        obj.insert("synopsis".to_string(), Value::String(final_synopsis));
+        obj.insert("genres_es".to_string(), Value::Array(genres_es));
+        if let Some(lbl) = status_label_es {
+            obj.insert("status_label_es".to_string(), Value::String(lbl));
+        }
+        if let Some(tlbl) = type_label_es {
+            obj.insert("type_label_es".to_string(), Value::String(tlbl));
+        }
+        obj.insert(
+            "translation".to_string(),
+            json!({
+                "provider": settings.provider,
+                "synopsisStatus": status,
+                "synopsisTranslated": translated,
+                "synopsisCached": cached
+            }),
+        );
+    }
+    anime
+}
+
 pub async fn decorate_anime_with_spanish_translation(
     db: &Database,
     no_redirect_client: &Client,
@@ -593,10 +735,92 @@ pub async fn decorate_anime_list_with_spanish_translation(
     max_rows_to_translate: usize,
 ) -> Vec<Value> {
     let settings = get_effective_translation_settings(db_dir);
+    let mut cached_map: HashMap<(String, String), String> = HashMap::new();
+
+    if settings.cache_enabled && settings.enabled && settings.translate_synopsis && !rows.is_empty() {
+        let mut pairs = Vec::new();
+        for row in &rows {
+            let syn = row
+                .get("synopsis_original")
+                .or_else(|| row.get("synopsis"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if syn.chars().count() >= 30 && !is_probably_spanish(syn) {
+                pairs.push((get_anime_entity_key(row), source_hash(syn)));
+            }
+        }
+        if !pairs.is_empty() {
+            cached_map = read_cached_translations_batch(
+                db,
+                pairs,
+                "synopsis".to_string(),
+                settings.target_language.clone(),
+            )
+            .await;
+        }
+    }
+
     let mut out = Vec::with_capacity(rows.len());
 
     for (idx, mut row) in rows.into_iter().enumerate() {
-        if idx >= max_rows_to_translate {
+        let entity_key = get_anime_entity_key(&row);
+        let original_syn = row
+            .get("synopsis_original")
+            .or_else(|| row.get("synopsis"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let hash = if !original_syn.is_empty() {
+            source_hash(&original_syn)
+        } else {
+            String::new()
+        };
+        let batch_hit = if !hash.is_empty() {
+            cached_map.get(&(entity_key.clone(), hash)).cloned()
+        } else {
+            None
+        };
+
+        if let Some(cached_text) = batch_hit {
+            let genres_es = translate_genres_array(&row, &settings);
+            let status_label_es = row.get("status").and_then(Value::as_str).map(|s| {
+                if settings.translate_statuses {
+                    translate_status_label(s)
+                } else {
+                    s.to_string()
+                }
+            });
+            let type_label_es = row
+                .get("type")
+                .and_then(Value::as_str)
+                .map(translate_type_label);
+            if let Some(obj) = row.as_object_mut() {
+                if !original_syn.is_empty() {
+                    obj.insert("synopsis_original".to_string(), Value::String(original_syn));
+                }
+                obj.insert("synopsis_es".to_string(), Value::String(cached_text.clone()));
+                obj.insert("synopsis".to_string(), Value::String(cached_text));
+                obj.insert("genres_es".to_string(), Value::Array(genres_es));
+                if let Some(lbl) = status_label_es {
+                    obj.insert("status_label_es".to_string(), Value::String(lbl));
+                }
+                if let Some(tlbl) = type_label_es {
+                    obj.insert("type_label_es".to_string(), Value::String(tlbl));
+                }
+                obj.insert(
+                    "translation".to_string(),
+                    json!({
+                        "provider": settings.provider,
+                        "synopsisStatus": "cached",
+                        "synopsisTranslated": true,
+                        "synopsisCached": true
+                    }),
+                );
+            }
+            out.push(row);
+        } else if idx >= max_rows_to_translate {
             let genres_es = translate_genres_array(&row, &settings);
             let status_label_es = row.get("status").and_then(Value::as_str).map(|s| {
                 if settings.translate_statuses {

@@ -238,35 +238,64 @@ async fn animeav1_episode_servers(
     let (Some(id), Ok(number)) = (parse_positive_id(&raw_id), raw_num.parse::<i64>()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Parametros invalidos." }))).into_response();
     };
+    let embeds_cache_key = format!("ep:embeds:animeav1:{id}:{number}");
+    if let Some(cached) = state.get_cached(&embeds_cache_key) {
+        return (StatusCode::OK, Json(cached)).into_response();
+    }
     let Some(mut anime) = get_anime_for_slug(&state, id, "animeav1_slug").await else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Anime no encontrado" }))).into_response();
     };
     let Some(slug) = anime.slug.clone() else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Anime no tiene un slug de AnimeAV1 asociado" }))).into_response();
     };
-    let media = match get_animeav1_media(&state.http_client, &slug).await {
-        Ok(m) => m,
-        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
-    };
-    if !is_verified_animeav1(&state, &mut anime, &media).await {
-        save_slug(&state, id, "animeav1_slug", None).await;
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "error": "La fuente guardada no corresponde a esta serie o temporada",
-                "code": "ANIMEAV1_IDENTITY_NOT_VERIFIED"
-            })),
-        )
-            .into_response();
+
+    // Fast path: if episode list for this verified slug is already cached, skip redundant media + AniList hydration round-trip.
+    let ep_cache_key = format!("ep:animeav1:{id}");
+    let cached_has_ep = state.get_cached(&ep_cache_key).and_then(|cached| {
+        let same_slug = cached.get("slug").and_then(Value::as_str) == Some(slug.as_str());
+        if !same_slug {
+            return None;
+        }
+        cached
+            .get("episodes")
+            .and_then(Value::as_array)
+            .map(|eps| eps.iter().any(|e| e.get("number").and_then(Value::as_i64) == Some(number)))
+    });
+
+    match cached_has_ep {
+        Some(true) => {}
+        Some(false) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "El capitulo solicitado no esta publicado para esta serie" }))).into_response();
+        }
+        None => {
+            let media = match get_animeav1_media(&state.http_client, &slug).await {
+                Ok(m) => m,
+                Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
+            };
+            if !is_verified_animeav1(&state, &mut anime, &media).await {
+                save_slug(&state, id, "animeav1_slug", None).await;
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({
+                        "error": "La fuente guardada no corresponde a esta serie o temporada",
+                        "code": "ANIMEAV1_IDENTITY_NOT_VERIFIED"
+                    })),
+                )
+                    .into_response();
+            }
+            if !media.episodes.iter().any(|e| e.number == number) {
+                return (StatusCode::NOT_FOUND, Json(json!({ "error": "El capitulo solicitado no esta publicado para esta serie" }))).into_response();
+            }
+        }
     }
-    if !media.episodes.iter().any(|e| e.number == number) {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "El capitulo solicitado no esta publicado para esta serie" }))).into_response();
-    }
+
     match get_animeav1_embeds(&state.http_client, &slug, number).await {
         Ok(embeds) => {
             let ep_url = format!("https://animeav1.com/media/{slug}/{number}");
             let decorated = decorate_playback_servers(&embeds, "animeav1", "es", &ep_url, false, true);
-            (StatusCode::OK, Json(prioritize_servers(&decorated))).into_response()
+            let prioritized = prioritize_servers(&decorated);
+            state.set_cached(&embeds_cache_key, prioritized.clone(), std::time::Duration::from_secs(300));
+            (StatusCode::OK, Json(prioritized)).into_response()
         }
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
     }
@@ -410,6 +439,10 @@ async fn provider_servers_handler(
     let (Some(id), Ok(num)) = (parse_positive_id(&raw_id), raw_num.parse::<i64>()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Parametros invalidos." }))).into_response();
     };
+    let embeds_cache_key = format!("ep:embeds:{kind}:{id}:{num}");
+    if let Some(cached) = state.get_cached(&embeds_cache_key) {
+        return (StatusCode::OK, Json(cached)).into_response();
+    }
     let Some(anime) = get_anime_for_slug(&state, id, col).await else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("No se encontro el slug de {label} para este anime.") }))).into_response();
     };
@@ -435,7 +468,9 @@ async fn provider_servers_handler(
         Ok(servers) => {
             let val = Value::Array(servers);
             let decorated = decorate_playback_servers(&val, kind, "es", &ep_url, false, false);
-            (StatusCode::OK, Json(prioritize_servers(&decorated))).into_response()
+            let prioritized = prioritize_servers(&decorated);
+            state.set_cached(&embeds_cache_key, prioritized.clone(), std::time::Duration::from_secs(300));
+            (StatusCode::OK, Json(prioritized)).into_response()
         }
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
     }
@@ -492,6 +527,10 @@ async fn external_servers(
     let (Some(anime_id), Some(ep_num)) = (parse_positive_id(&raw_id), parse_episode_number(&raw_num)) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Parámetros de episodio inválidos." }))).into_response();
     };
+    let embeds_cache_key = format!("ep:embeds:{provider_id}:{anime_id}:{ep_num}");
+    if let Some(cached) = state.get_cached(&embeds_cache_key) {
+        return (StatusCode::OK, Json(cached)).into_response();
+    }
     let binding = match resolve_binding(&state.db, &state.http_client, &state.external_episodes, &provider_id, anime_id).await {
         Ok(Some(b)) => b,
         Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("No se encontró una coincidencia verificada en {}.", desc.label), "code": "EXTERNAL_SOURCE_IDENTITY_NOT_VERIFIED" }))).into_response(),
@@ -512,7 +551,9 @@ async fn external_servers(
             }
             let force_window_all = desc.id != "latanime";
             let decorated = decorate_playback_servers(&variants, &desc.id, &desc.language, &referer, force_window_all, false);
-            (StatusCode::OK, Json(prioritize_servers(&decorated))).into_response()
+            let prioritized = prioritize_servers(&decorated);
+            state.set_cached(&embeds_cache_key, prioritized.clone(), std::time::Duration::from_secs(300));
+            (StatusCode::OK, Json(prioritized)).into_response()
         }
         Err(_) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": format!("{} no respondió correctamente.", desc.label), "code": "EXTERNAL_EPISODE_SERVERS_UNAVAILABLE" }))).into_response(),
     }

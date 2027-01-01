@@ -9,6 +9,8 @@ const BLOCKED_PLAYER_HOSTS: &[&str] = &[
     "mixdroop.bz",
     "luluvdoo.com",
     "vgfplay.com",
+    "filelions.top",
+    "dooodster.com",
 ];
 
 fn matches_host(hostname: &str, domains: &[&str]) -> bool {
@@ -178,6 +180,7 @@ pub fn prioritize_servers(value: &Value) -> Value {
                     || name.contains("yourupload")
                     || name.contains("pdrain")
                     || name.contains("pixeldrain")
+                    || name.contains("upnshare")
                 {
                     3u8
                 } else if name.contains("hls") {
