@@ -170,7 +170,7 @@ tar -C "${TAR_STAGE}" -czf "${DIST_DIR}/${PKG_NAME}.tar.gz" "${PKG_NAME}"
 # 3. Checksums SHA-256
 (
   cd "${DIST_DIR}"
-  sha256sum "MapleVault-${VERSION}-1.x86_64.rpm" "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
+  sha256sum "MapleVault-${VERSION}-${RPM_RELEASE}.x86_64.rpm" "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
 )
 
 echo "Instaladores generados en ${DIST_DIR}:"
